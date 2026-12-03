@@ -1,15 +1,12 @@
 -- ============================================================================
--- SILENT AIM GEMINI - SILENT AIM + ESP + FIXED AUTO FIRE (SAFE UI, SAVE/LOAD)
+-- SILENT AIM GEMINI - COMPLETE DETACHED PANEL + SCOPE FIX + PREDICTION + ESP
 -- ============================================================================
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
-local TeleportService = game:GetService("TeleportService")
 local GuiService = game:GetService("GuiService")
-local Lighting = game:GetService("Lighting")
-local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -19,51 +16,97 @@ if not LocalPlayer then
 	until LocalPlayer
 end
 
+-- ============================================================================
+-- 1. CẤU HÌNH MẶC ĐỊNH & HẰNG SỐ
+-- ============================================================================
 local AIM_TARGET_MODES = { "Player + NPC", "Player", "NPC" }
-local TARGET_PART_MODES = { "Head", "HumanoidRootPart", "Random" }
-local HEADSHOT_CHANCE_PRESETS = { 25, 50, 75, 100 }
+local TARGET_PART_MODES = { "Random", "Head (Full)", "Head", "HumanoidRootPart" }
+local HEADSHOT_CHANCE_PRESETS = { 25, 30, 50, 70, 90, 100 }
+local PREDICTION_SCALE_PRESETS = { 0.6, 0.85, 1.0, 1.25, 1.5, 1.8 }
+local TELEPORT_OFFSET_PRESETS = { 1, 4 }
+local CROSSHAIR_COLOR_MODES = { "Đen", "Đỏ", "Trắng", "Xanh lá", "Cầu vồng" }
 local TABS = { "Silent Aim", "ESP", "Settings" }
 
 local SAVE_FOLDER = "SilentAimGeminiSaves"
 local AUTO_LOAD_META_FILE = SAVE_FOLDER .. "/autoload_meta.json"
 local MemorySaves = {}
-local MemoryAutoLoadName = nil
+
+local ESP_LOGIC_INTERVAL = 1 / 24
+local MAX_ESP_VISIBLE = 28
+local MAX_NPC_SCAN = 250
+local MAX_AIM_EVAL = 80
+local STUDS_PER_METER = 3.57
+local DEFAULT_PROJECTILE_SPEED = 220
+
+local PANEL_WIDTH = 330
+local PANEL_HEIGHT = 244
+local TOPBAR_HEIGHT = 34
+local H_BUTTON_SIZE = 44
+
+local COLOR_ESP_CLEAR_GREEN = Color3.fromRGB(45, 235, 115)
+local COLOR_ESP_OCCLUDED_WHITE = Color3.fromRGB(255, 255, 255)
+local COLOR_HP_HIGH_GREEN = Color3.fromRGB(65, 225, 95)
+local COLOR_HP_MID_ORANGE = Color3.fromRGB(255, 165, 35)
+local COLOR_HP_LOW_RED = Color3.fromRGB(255, 55, 65)
+local COLOR_H_BLACK_BG = Color3.fromRGB(10, 10, 12)
+local COLOR_H_BLACK_BORDER = Color3.fromRGB(10, 10, 12)
+local COLOR_H_ORANGE_TEXT = Color3.fromRGB(255, 140, 0)
+local COLOR_BG_DARK = Color3.fromRGB(24, 25, 28)
+local COLOR_HEADER_DARK = Color3.fromRGB(32, 34, 38)
+local COLOR_ITEM_DARK = Color3.fromRGB(38, 40, 45)
+local COLOR_PANEL_TITLE_WHITE = Color3.fromRGB(255, 255, 255)
+
+local ANIUM_TITANIUM_SEQUENCE = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(145, 28, 158)),
+	ColorSequenceKeypoint.new(0.32, Color3.fromRGB(88, 22, 168)),
+	ColorSequenceKeypoint.new(0.65, Color3.fromRGB(42, 68, 215)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(145, 28, 158))
+})
+
+local PANEL_RAINBOW_BORDER_SEQUENCE = ANIUM_TITANIUM_SEQUENCE
+
+local CROSSHAIR_STATIC_COLORS = {
+	["Đen"] = Color3.fromRGB(12, 12, 14),
+	["Đỏ"] = Color3.fromRGB(255, 50, 50),
+	["Trắng"] = Color3.fromRGB(255, 255, 255),
+	["Xanh lá"] = Color3.fromRGB(46, 230, 120)
+}
 
 local function getDefaultConfig()
 	return {
 		Enabled = false,
+		PredictionEnabled = true,
+		PredictionScale = 1.0,
+		FixDameSilent = true,
+		ScopeStableFix = true,
+		FullWeaponsHook = true,
+		BulletTeleport = false,
+		BulletTeleportDist = 1,
+		HookRemotes = false,
 		ActiveTab = "Silent Aim",
 		AutoSeatToggle = true,
 		AntiKickClient = true,
-		SafeAngleClamp = true,
-		MaxSafeAngleDeg = 28,
+		SafeAngleClamp = false,
+		MaxSafeAngleDeg = 75,
 		AimMode = "Player + NPC",
-		TeamCheck = false,
+		SilentTeamCheck = true,
 		WallCheck = false,
-		FOVRadius = 60,
-		ShowFOV = false,
-		TriggerFOVRadius = 6,
-		ShowTriggerFOV = true,
-		TargetPart = "Head",
+		FOVRadius = 110,
+		ShowFOV = true,
+		CrosshairEnabled = true,
+		CrosshairColor = "Đỏ",
+		CrosshairSize = 14,
+		TargetPart = "Random",
 		HeadshotChance = 50,
-		MaxDistance = 0,
-		AutoSmartAim = false,
-		NoRecoil = false,
-		StraightBullet = false,
-		BulletSpeed = 950,
-		MaxLeadTime = 0.24,
 		SevenFingerGesture = true,
-		FarRender = false,
-		TriggerBot = false,
-		TriggerBotWallCheck = true,
 		ESPEnabled = true,
+		ESPTeamCheck = true,
+		ESPWallCheck = false,
+		ESPStance = true,
 		ESPBox = true,
-		ESPFixedSize = false,
-		ESPStanceLabel = true,
 		ESPHealthBar = true,
 		ESPDistance = true,
-		ESPWallCheck = true,
-		ESPMaxDistance = 350,
+		ESPMaxDistance = 1500,
 		AutoLoadEnabled = false,
 		SaveName = "Default",
 		DebugLog = false
@@ -72,80 +115,87 @@ end
 
 local Config = getDefaultConfig()
 
-local ScreenGui, FOVFrame, TriggerFOVFrame, ESPContainer, FOVLabel, TriggerFOVLabel, ESPDistLabel, MainFrame, TopBar, TabBar, HButton, HButtonStroke, SaveNameBox, SaveStatusLabel
-local PageFrames = {}
-local TabButtons = {}
-local ToggleSilentBtn, ToggleTriggerFOVBtn, AutoSeatBtn, AntiKickBtn, SafeAngleBtn, AimModeBtn, ToggleFOVBtn, TargetPartBtn, HeadshotChanceBtn, MaxDistBtn, AutoSmartBtn, NoRecoilBtn, StraightBulletBtn, TeamCheckBtn, WallCheckBtn, SevenFingerBtn, FarRenderBtn, TriggerBotBtn, TriggerWallBtn, ESPEnabledBtn, ESPBoxBtn, ESPFixedSizeBtn, ESPStanceBtn, ESPHealthBtn, ESPDistBtn, ESPWallBtn, SaveBtn, AutoLoadToggleBtn, DeleteSaveBtn, ResetBtn, DebugLogBtn, MinBtn
-local mainStroke
-local EspVisualPool = {}
-
-local COLOR_TRIGGER_AMBER = Color3.fromRGB(255, 190, 35)
-local COLOR_ESP_CLEAR_GREEN = Color3.fromRGB(45, 235, 115)
-local COLOR_ESP_WALL_WHITE = Color3.fromRGB(240, 244, 250)
-local COLOR_HP_HIGH_GREEN = Color3.fromRGB(65, 225, 95)
-local COLOR_HP_MID_ORANGE = Color3.fromRGB(255, 165, 35)
-local COLOR_HP_LOW_RED = Color3.fromRGB(255, 55, 65)
-local COLOR_H_BLACK_BORDER = Color3.fromRGB(10, 10, 12)
-local COLOR_H_ORANGE_TEXT = Color3.fromRGB(255, 140, 0)
-local COLOR_BG_DARK = Color3.fromRGB(24, 25, 28)
-local COLOR_HEADER_DARK = Color3.fromRGB(32, 34, 38)
-local COLOR_ITEM_DARK = Color3.fromRGB(38, 40, 45)
-local COLOR_ACCENT_GREEN = Color3.fromRGB(124, 179, 66)
-
-local FIXED_ESP_BOX_WIDTH = 56
-local FIXED_ESP_BOX_HEIGHT = 92
-
+-- ============================================================================
+-- 2. TRẠNG THÁI RUNTIME & BỘ NHỚ ĐỆM
+-- ============================================================================
 local userDesiredEnabled = Config.Enabled
 local pausedByVehicle = false
-local isMenuHiddenByGesture = false
-local isMinimized = false
-local isFiringInputHeld = false
+local isHiddenByGesture = false
+local isPanelOpen = true
 local sevenFingerTriggeredThisTouch = false
 local activeTouches = {}
 local activeTouchCount = 0
 
-local CachedTarget = nil
-local CachedAimPos = nil
-local CachedTargetVelocity = Vector3.zero
+local ActiveTargetPart = nil
+local ActiveAimPos = nil
+local ActiveTeleportPos = nil
 local CachedDistance = 0
-local CachedIsWallBlocked = false
-local CachedBypassWall = false
 local lastLoggedTargetName = nil
-local lastHookLogTime = 0
 local lastNpcScanTime = 0
 local lastRainbowUpdateTime = 0
-local lastWallCheckTime = 0
 local lastSeatCheckTime = 0
-local lastFarRenderSyncTime = 0
-local lastTriggerFireTime = 0
-local lastEspRenderTime = 0
 local lastPlayerSetRebuildTime = 0
-local isTriggerBurstBusy = false
+local lastEspUpdateTime = 0
 local elapsedClock = 0
 local isScanningNpc = false
 
 local CachedNpcEntries = {}
 local PlayerCharacterSet = {}
-local prevTargetPart = nil
-local prevTargetPos = nil
-local prevTargetVel = nil
-local prevSampleTime = nil
+local LimbCache = setmetatable({}, { __mode = "k" })
+local VelocityHistory = setmetatable({}, { __mode = "k" })
+local EspVisualPool = {}
 
-local OriginalRenderState = {
-	Captured = false,
-	StreamingEnabled = nil,
-	StreamingMinRadius = nil,
-	StreamingTargetRadius = nil,
-	StreamingMaxRadius = nil,
-	CameraMaxZoomDistance = nil,
-	FogStart = nil,
-	FogEnd = nil,
-	AtmosphereDensities = {}
+local UI = {
+	ScreenGui = nil,
+	FOVFrame = nil,
+	CrosshairFrame = nil,
+	ESPContainer = nil,
+	FOVLabel = nil,
+	CrosshairSizeLabel = nil,
+	ESPDistLabel = nil,
+	HubFrame = nil,
+	HButton = nil,
+	HButtonStroke = nil,
+	HBaseLabel = nil,
+	HGradient = nil,
+	PanelFrame = nil,
+	PanelTopBar = nil,
+	PanelStroke = nil,
+	PanelStrokeGradient = nil,
+	PanelTitleLabel = nil,
+	TabBar = nil,
+	SaveNameBox = nil,
+	SaveStatusLabel = nil,
+	CrosshairBars = {},
+	PageFrames = {},
+	TabButtons = {},
+	Buttons = {}
+}
+
+local NPC_CONTAINER_NAMES = {
+	"NPCs", "NPC", "Enemies", "Enemy", "Bots", "Bot", "Mobs", "Mob", "AI", "Targets", "Characters"
+}
+
+local ALL_RANDOM_LIMB_NAMES = {
+	"Head", "HeadHitbox", "UpperTorso", "Torso", "LowerTorso",
+	"HumanoidRootPart", "LeftUpperArm", "RightUpperArm",
+	"LeftUpperLeg", "RightUpperLeg", "Hitbox"
 }
 
 local SharedWallParams = RaycastParams.new()
 SharedWallParams.FilterType = Enum.RaycastFilterType.Exclude
+SharedWallParams.IgnoreWater = true
 
+local EspWallParams = RaycastParams.new()
+EspWallParams.FilterType = Enum.RaycastFilterType.Exclude
+EspWallParams.IgnoreWater = true
+
+local espCandidatesBuf = {}
+local espSeenBuf = {}
+
+-- ============================================================================
+-- 3. TIỆN ÍCH TOÁN HỌC, ỐNG NGẮM, ĐOÁN HƯỚNG ĐI & KIỂM TRA MỤC TIÊU
+-- ============================================================================
 local function isFiniteNumber(n)
 	return typeof(n) == "number" and n == n and n > -math.huge and n < math.huge
 end
@@ -157,10 +207,499 @@ local function isFiniteVector3(v)
 		and isFiniteNumber(v.Z)
 end
 
-local function isCallerOwnScript()
-	if not checkcaller then return false end
-	local ok, res = pcall(checkcaller)
-	return ok and res == true
+local function isLocalPlayerModel(model, myChar)
+	if not model or typeof(model) ~= "Instance" or not LocalPlayer then return false end
+	local char = myChar or LocalPlayer.Character
+	if char and (model == char or model:IsDescendantOf(char) or char:IsDescendantOf(model)) then
+		return true
+	end
+	return false
+end
+
+local function safePartPos(part)
+	if not part or typeof(part) ~= "Instance" or not part:IsA("BasePart") or not part.Parent then
+		return nil
+	end
+	local pos = part.Position
+	return isFiniteVector3(pos) and pos or nil
+end
+
+local function getCameraPosition(cam)
+	if not cam then return nil end
+	local cf = cam.CFrame
+	if typeof(cf) == "CFrame" and isFiniteVector3(cf.Position) then
+		return cf.Position
+	end
+	return nil
+end
+
+local function isScopeActive(cam)
+	if not Config.ScopeStableFix or not cam then return false end
+	return isFiniteNumber(cam.FieldOfView) and cam.FieldOfView < 55
+end
+
+local function findAnyHumanoid(model)
+	if not model or typeof(model) ~= "Instance" then return nil end
+	local direct = model:FindFirstChildOfClass("Humanoid")
+	if direct then return direct end
+	local ok, found = pcall(function()
+		return model:FindFirstChildWhichIsA("Humanoid", true)
+	end)
+	return ok and found or nil
+end
+
+local function isSameTeamPlayer(player)
+	if not player or not LocalPlayer or player == LocalPlayer then return false end
+	if LocalPlayer.Neutral or player.Neutral then return false end
+	if LocalPlayer.Team ~= nil and player.Team ~= nil then
+		return LocalPlayer.Team == player.Team
+	end
+	if LocalPlayer.TeamColor ~= nil and player.TeamColor ~= nil then
+		return LocalPlayer.TeamColor == player.TeamColor
+	end
+	return false
+end
+
+local function isSameTeamModel(model, myChar)
+	if not model or not LocalPlayer then return false end
+	local char = myChar or LocalPlayer.Character
+	if char then
+		local myTeamAttr = char:GetAttribute("Team") or char:GetAttribute("TeamName")
+		local targetTeamAttr = model:GetAttribute("Team") or model:GetAttribute("TeamName")
+		if myTeamAttr ~= nil and targetTeamAttr ~= nil then
+			return tostring(myTeamAttr) == tostring(targetTeamAttr)
+		end
+	end
+	if not LocalPlayer.Neutral and LocalPlayer.Team ~= nil then
+		local targetTeamAttr = model:GetAttribute("Team") or model:GetAttribute("TeamName")
+		if targetTeamAttr ~= nil then
+			return tostring(LocalPlayer.Team.Name) == tostring(targetTeamAttr)
+		end
+	end
+	return false
+end
+
+local function isModelAlive(model, hum, myChar)
+	if not model or not model.Parent then return false end
+	if isLocalPlayerModel(model, myChar) then return false end
+	if hum and hum.Parent then
+		local hp = hum.Health
+		if isFiniteNumber(hp) and hp <= 0 then return false end
+	end
+	local hpAttr = model:GetAttribute("Health") or model:GetAttribute("HP")
+	if typeof(hpAttr) == "number" and hpAttr <= 0 then return false end
+	return true
+end
+
+local function getHealthRatio(model, hum)
+	if hum and hum.Parent then
+		local hp = hum.Health
+		local maxHp = hum.MaxHealth
+		if isFiniteNumber(hp) and isFiniteNumber(maxHp) and maxHp > 0 then
+			return math.clamp(hp / maxHp, 0, 1)
+		end
+	end
+	local hpAttr = model and (model:GetAttribute("Health") or model:GetAttribute("HP"))
+	local maxAttr = model and (model:GetAttribute("MaxHealth") or model:GetAttribute("MaxHP"))
+	if typeof(hpAttr) == "number" and typeof(maxAttr) == "number" and maxAttr > 0 then
+		return math.clamp(hpAttr / maxAttr, 0, 1)
+	end
+	return 1
+end
+
+local function getAimOrigin(cam, myChar)
+	local camPos = getCameraPosition(cam)
+	if isFiniteVector3(camPos) then
+		return camPos
+	end
+	local char = myChar or LocalPlayer.Character
+	if char then
+		local head = char:FindFirstChild("Head")
+		local hp = safePartPos(head)
+		if hp then return hp end
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		local rp = safePartPos(hrp)
+		if rp then return rp end
+	end
+	return Vector3.zero
+end
+
+local function getOriginPosition(cam, myChar)
+	return getAimOrigin(cam, myChar)
+end
+
+local function getEffectiveScreenFOVRadius(cam, baseRadius)
+	local base = math.clamp(tonumber(baseRadius) or 110, 20, 900)
+	if cam and isFiniteNumber(cam.FieldOfView) and cam.FieldOfView > 0 then
+		local maxScale = Config.ScopeStableFix and 2.2 or 1.65
+		local maxRadius = Config.ScopeStableFix and 1100 or 950
+		local fovScale = math.clamp(70 / cam.FieldOfView, 0.9, maxScale)
+		return math.clamp(base * fovScale, 25, maxRadius)
+	end
+	return base
+end
+
+local function findPartByNamesFast(model, names)
+	if not model or typeof(model) ~= "Instance" then return nil end
+	for _, name in ipairs(names) do
+		local p = model:FindFirstChild(name)
+		if p and p:IsA("BasePart") and p.Parent then return p end
+	end
+	for _, name in ipairs(names) do
+		local p = model:FindFirstChild(name, true)
+		if p and p:IsA("BasePart") and p.Parent then return p end
+	end
+	return nil
+end
+
+local function getCachedModelRig(model)
+	if not model or typeof(model) ~= "Instance" or not model.Parent then return nil end
+	local cached = LimbCache[model]
+	if cached and cached.anchor and cached.anchor.Parent then
+		return cached
+	end
+
+	local hrp = findPartByNamesFast(model, { "HumanoidRootPart", "RootPart", "Root" })
+	local head = findPartByNamesFast(model, { "Head", "HeadHitbox", "HeadBox", "FakeHead" })
+	local torso = findPartByNamesFast(model, { "UpperTorso", "Torso", "LowerTorso" })
+	local anchor = head or hrp or torso or model:FindFirstChildWhichIsA("BasePart", true)
+
+	local limbs = {}
+	local seen = {}
+	for _, name in ipairs(ALL_RANDOM_LIMB_NAMES) do
+		local part = model:FindFirstChild(name)
+		if part and part:IsA("BasePart") and not seen[part] then
+			seen[part] = true
+			table.insert(limbs, part)
+		end
+	end
+	if anchor and not seen[anchor] then
+		table.insert(limbs, anchor)
+	end
+
+	local entry = {
+		hrp = hrp,
+		head = head,
+		torso = torso,
+		anchor = anchor,
+		limbs = limbs
+	}
+	LimbCache[model] = entry
+	return entry
+end
+
+local function getModelRigParts(model)
+	local rig = getCachedModelRig(model)
+	if not rig then return nil, nil, nil, nil end
+	return rig.hrp, rig.head, rig.torso, rig.anchor
+end
+
+local function estimatePartVelocity(part, currentPos, rig)
+	if not part or not isFiniteVector3(currentPos) then
+		return Vector3.zero
+	end
+
+	local assemblyVel = nil
+	pcall(function()
+		local v = part.AssemblyLinearVelocity
+		if isFiniteVector3(v) and v.Magnitude <= 250 then
+			assemblyVel = v
+		end
+	end)
+	if not assemblyVel and rig and rig.hrp then
+		pcall(function()
+			local v = rig.hrp.AssemblyLinearVelocity
+			if isFiniteVector3(v) and v.Magnitude <= 250 then
+				assemblyVel = v
+			end
+		end)
+	end
+
+	local hist = VelocityHistory[part]
+	local deltaVel = nil
+	if hist and hist.pos and hist.time and (elapsedClock - hist.time) > 0.004 and (elapsedClock - hist.time) < 0.35 then
+		local dt = elapsedClock - hist.time
+		local computed = (currentPos - hist.pos) / dt
+		if isFiniteVector3(computed) and computed.Magnitude <= 250 then
+			deltaVel = hist.vel and hist.vel:Lerp(computed, 0.65) or computed
+		end
+	end
+
+	VelocityHistory[part] = {
+		pos = currentPos,
+		time = elapsedClock,
+		vel = deltaVel or assemblyVel or Vector3.zero
+	}
+
+	if assemblyVel and assemblyVel.Magnitude > 0.4 then
+		if deltaVel and deltaVel.Magnitude > 0.4 then
+			return assemblyVel:Lerp(deltaVel, 0.4)
+		end
+		return assemblyVel
+	end
+	if deltaVel and deltaVel.Magnitude > 0.4 then
+		return deltaVel
+	end
+	return Vector3.zero
+end
+
+local function predictAimPosition(basePos, part, rig, cam, myChar)
+	if not isFiniteVector3(basePos) then return basePos end
+	if not Config.PredictionEnabled then return basePos end
+
+	local vel = estimatePartVelocity(part, basePos, rig)
+	if not isFiniteVector3(vel) or vel.Magnitude < 0.4 then
+		return basePos
+	end
+
+	local originPos = getAimOrigin(cam, myChar)
+	local dist = (basePos - originPos).Magnitude
+	if dist <= 1.5 then
+		return basePos
+	end
+
+	local flightTime = math.clamp(dist / DEFAULT_PROJECTILE_SPEED, 0.01, 0.55)
+	local scale = math.clamp(tonumber(Config.PredictionScale) or 1.0, 0.1, 2.5)
+	local predicted = basePos + (vel * flightTime * scale)
+
+	if math.abs(vel.Y) > 12 then
+		predicted = Vector3.new(predicted.X, basePos.Y + (vel.Y * flightTime * scale * 0.45), predicted.Z)
+	end
+
+	return isFiniteVector3(predicted) and predicted or basePos
+end
+
+-- ============================================================================
+-- 4. WALL CHECK & CHỌN ĐIỂM NGẮM
+-- ============================================================================
+local function isOccludingHitInstance(hitInst, model, originPos, hitPos, ignoreNearOrigin)
+	if not hitInst or not hitInst:IsA("BasePart") then return false end
+	if model and hitInst:IsDescendantOf(model) then return false end
+	if hitInst.Transparency >= 0.5 or not hitInst.CanCollide then return false end
+	local nearThreshold = ignoreNearOrigin and 2.5 or 0
+	if nearThreshold > 0 and isFiniteVector3(originPos) and isFiniteVector3(hitPos) then
+		if (hitPos - originPos).Magnitude < nearThreshold then return false end
+	end
+	return true
+end
+
+local function isSegmentOccludedWithParams(originPos, model, goalPos, params, ignoreNearOrigin, myChar)
+	if not isFiniteVector3(originPos) or not isFiniteVector3(goalPos) then return false end
+	local delta = goalPos - originPos
+	local dist = delta.Magnitude
+	if not isFiniteVector3(delta) or dist <= 0.05 then return false end
+
+	local ignoreList = {}
+	local char = myChar or (LocalPlayer and LocalPlayer.Character)
+	if char then table.insert(ignoreList, char) end
+	if model then table.insert(ignoreList, model) end
+	local cam = Workspace.CurrentCamera
+	if cam then table.insert(ignoreList, cam) end
+	params.FilterDescendantsInstances = ignoreList
+
+	local hit = Workspace:Raycast(originPos, delta, params)
+	if hit and hit.Instance then
+		return isOccludingHitInstance(hit.Instance, model, originPos, hit.Position, ignoreNearOrigin)
+	end
+	return false
+end
+
+local function isSegmentOccludedFromOrigin(originPos, model, goalPos, myChar)
+	return isSegmentOccludedWithParams(originPos, model, goalPos, SharedWallParams, true, myChar)
+end
+
+local function isModelOccludedForESP(model, camPos, myChar)
+	if not model or typeof(model) ~= "Instance" or not isFiniteVector3(camPos) then return true end
+	local rig = getCachedModelRig(model)
+	local checkPart = (rig and (rig.head or rig.hrp or rig.torso or rig.anchor)) or nil
+	local pos = safePartPos(checkPart)
+	if not pos then return true end
+	return isSegmentOccludedWithParams(camPos, model, pos, EspWallParams, false, myChar)
+end
+
+local function checkWallOcclusion(model, goalPos, cam, myChar)
+	if not cam or not isFiniteVector3(goalPos) then return false end
+	local camPos = getAimOrigin(cam, myChar)
+	if not isFiniteVector3(camPos) then return false end
+	return isSegmentOccludedFromOrigin(camPos, model, goalPos, myChar)
+end
+
+local function computePartEdgePoint(part, partCenter, originPos, edgeRatio)
+	if not part or not part:IsA("BasePart") or not isFiniteVector3(partCenter) then
+		return partCenter
+	end
+	local sz = part.Size
+	if not isFiniteVector3(sz) then return partCenter end
+
+	local cf = part.CFrame
+	local viewDir = (isFiniteVector3(originPos) and (partCenter - originPos).Magnitude > 0.05)
+		and (partCenter - originPos).Unit
+		or cf.LookVector
+
+	local axes = {
+		{ axis = cf.RightVector, half = sz.X * 0.5 },
+		{ axis = cf.UpVector, half = sz.Y * 0.5 },
+		{ axis = cf.LookVector, half = sz.Z * 0.5 }
+	}
+
+	table.sort(axes, function(a, b)
+		return math.abs(a.axis:Dot(viewDir)) < math.abs(b.axis:Dot(viewDir))
+	end)
+
+	local primary = axes[1]
+	local secondary = axes[2]
+	local ratio = math.clamp(edgeRatio or 0.78, 0.35, 0.92)
+	local sign = ((math.floor(elapsedClock * 6) % 2) == 0) and 1 or -1
+	local offset = primary.axis * (primary.half * ratio * sign) + secondary.axis * (secondary.half * 0.25 * -sign)
+	local candidate = partCenter + offset
+	return isFiniteVector3(candidate) and candidate or partCenter
+end
+
+local function evaluatePartExposure(model, part, cam, myChar, preferEdge)
+	local pos = safePartPos(part)
+	if not pos then return false, nil end
+
+	local camPos = getAimOrigin(cam, myChar)
+	if not isFiniteVector3(camPos) then return true, pos end
+
+	local centerOccluded = isSegmentOccludedFromOrigin(camPos, model, pos, myChar)
+	if not centerOccluded then
+		if preferEdge then
+			local edgePt = computePartEdgePoint(part, pos, camPos, 0.72)
+			if not isSegmentOccludedFromOrigin(camPos, model, edgePt, myChar) then
+				return true, edgePt
+			end
+		end
+		return true, pos
+	end
+
+	local ratios = { 0.82, 0.65, 0.9 }
+	local sz = part.Size
+	local cf = part.CFrame
+	local dirs = {
+		cf.RightVector, -cf.RightVector,
+		cf.UpVector, -cf.UpVector,
+		(cf.RightVector + cf.UpVector).Unit,
+		(-cf.RightVector + cf.UpVector).Unit,
+		(cf.RightVector - cf.UpVector).Unit,
+		(-cf.RightVector - cf.UpVector).Unit
+	}
+	local maxRadius = math.max(sz.X, sz.Y, sz.Z) * 0.5
+
+	for _, r in ipairs(ratios) do
+		for _, d in ipairs(dirs) do
+			local testPt = pos + d * (maxRadius * r)
+			if isFiniteVector3(testPt) and not isSegmentOccludedFromOrigin(camPos, model, testPt, myChar) then
+				return true, testPt
+			end
+		end
+	end
+
+	return false, nil
+end
+
+local function pickRandomExposedLimb(model, rig, cam, myChar)
+	local pool = {}
+	local seen = {}
+	if rig and rig.limbs then
+		for _, p in ipairs(rig.limbs) do
+			if p and p.IsA and p:IsA("BasePart") and p.Parent and not seen[p] then
+				seen[p] = true
+				table.insert(pool, p)
+			end
+		end
+	end
+	if rig then
+		for _, p in ipairs({ rig.torso, rig.hrp, rig.anchor }) do
+			if p and p.IsA and p:IsA("BasePart") and p.Parent and not seen[p] then
+				seen[p] = true
+				table.insert(pool, p)
+			end
+		end
+	end
+
+	local exposedList = {}
+	for _, p in ipairs(pool) do
+		if p ~= (rig and rig.head) then
+			local isExposed, aimPt = evaluatePartExposure(model, p, cam, myChar, true)
+			if isExposed and aimPt then
+				table.insert(exposedList, { part = p, pos = aimPt })
+			end
+		end
+	end
+
+	if #exposedList > 0 then
+		local picked = exposedList[math.random(1, #exposedList)]
+		return picked.part, picked.pos
+	end
+
+	return nil, nil
+end
+
+local function pickModelTargetPart(model, rig, cam, myChar)
+	if not model or typeof(model) ~= "Instance" then return nil, nil end
+	local head = rig and rig.head or nil
+	local body = rig and (rig.hrp or rig.torso or rig.anchor) or nil
+	local chance = math.clamp(tonumber(Config.HeadshotChance) or 50, 0, 100)
+
+	local headExposed, headAimPos = evaluatePartExposure(model, head, cam, myChar, false)
+	local chosenPart, rawAimPos = nil, nil
+
+	if Config.TargetPart == "HumanoidRootPart" then
+		local hrpPart = (rig and rig.hrp) or body
+		local hrpExposed, hrpAimPos = evaluatePartExposure(model, hrpPart, cam, myChar, false)
+		if hrpExposed and hrpAimPos then
+			chosenPart, rawAimPos = hrpPart, hrpAimPos
+		else
+			local altPart, altPos = pickRandomExposedLimb(model, rig, cam, myChar)
+			if altPart and altPos then
+				chosenPart, rawAimPos = altPart, altPos
+			elseif headExposed and headAimPos then
+				chosenPart, rawAimPos = head, headAimPos
+			end
+		end
+	elseif Config.TargetPart == "Head (Full)" or Config.TargetPart == "Head" then
+		local hPos = safePartPos(head)
+		if headExposed and headAimPos then
+			chosenPart, rawAimPos = head, headAimPos
+		elseif not Config.WallCheck and head and hPos then
+			chosenPart, rawAimPos = head, hPos
+		else
+			local altPart, altPos = pickRandomExposedLimb(model, rig, cam, myChar)
+			if altPart and altPos then
+				chosenPart, rawAimPos = altPart, altPos
+			end
+		end
+	elseif headExposed and headAimPos then
+		if math.random(1, 100) <= chance then
+			chosenPart, rawAimPos = head, headAimPos
+		else
+			local altPart, altPos = pickRandomExposedLimb(model, rig, cam, myChar)
+			if altPart and altPos then
+				chosenPart, rawAimPos = altPart, altPos
+			else
+				chosenPart, rawAimPos = head, headAimPos
+			end
+		end
+	else
+		local altPart, altPos = pickRandomExposedLimb(model, rig, cam, myChar)
+		if altPart and altPos then
+			chosenPart, rawAimPos = altPart, altPos
+		elseif not Config.WallCheck then
+			local fallbackPart = body or head
+			local fbPos = safePartPos(fallbackPart)
+			if fallbackPart and fbPos then
+				local camPos = getAimOrigin(cam, myChar)
+				chosenPart, rawAimPos = fallbackPart, computePartEdgePoint(fallbackPart, fbPos, camPos, 0.75)
+			end
+		end
+	end
+
+	if not chosenPart or not rawAimPos then
+		return nil, nil
+	end
+
+	return chosenPart, predictAimPosition(rawAimPos, chosenPart, rig, cam, myChar)
 end
 
 local function logDebug(msg)
@@ -169,134 +708,32 @@ local function logDebug(msg)
 	end
 end
 
-local function isCurrentlyFiring()
-	return isFiringInputHeld == true
-end
-
-local function captureOriginalRenderState()
-	if OriginalRenderState.Captured then return end
-	OriginalRenderState.Captured = true
-	pcall(function()
-		OriginalRenderState.StreamingEnabled = Workspace.StreamingEnabled
-		OriginalRenderState.StreamingMinRadius = Workspace.StreamingMinRadius
-		OriginalRenderState.StreamingTargetRadius = Workspace.StreamingTargetRadius
-		OriginalRenderState.StreamingMaxRadius = Workspace.StreamingMaxRadius
-	end)
-	pcall(function()
-		if LocalPlayer then
-			OriginalRenderState.CameraMaxZoomDistance = LocalPlayer.CameraMaxZoomDistance
-		end
-	end)
-	pcall(function()
-		if Lighting then
-			OriginalRenderState.FogStart = Lighting.FogStart
-			OriginalRenderState.FogEnd = Lighting.FogEnd
-			for _, obj in ipairs(Lighting:GetDescendants()) do
-				if obj:IsA("Atmosphere") then
-					OriginalRenderState.AtmosphereDensities[obj] = obj.Density
-				end
-			end
-		end
-	end)
-end
-
-local function applyFarRenderState(enabled)
-	captureOriginalRenderState()
-	if enabled then
-		pcall(function()
-			Workspace.StreamingMinRadius = math.max(OriginalRenderState.StreamingMinRadius or 64, 2048)
-			Workspace.StreamingTargetRadius = math.max(OriginalRenderState.StreamingTargetRadius or 256, 4096)
-			Workspace.StreamingMaxRadius = math.max(OriginalRenderState.StreamingMaxRadius or 1024, 100000)
-			if Workspace.StreamingEnabled then
-				pcall(function()
-					Workspace.StreamingEnabled = false
-				end)
-			end
-		end)
-		pcall(function()
-			if LocalPlayer then
-				if LocalPlayer.CameraMaxZoomDistance < 100000 then
-					LocalPlayer.CameraMaxZoomDistance = 100000
-				end
-				if LocalPlayer.CameraMinZoomDistance > 0.5 then
-					LocalPlayer.CameraMinZoomDistance = 0.5
-				end
-			end
-		end)
-		pcall(function()
-			if Lighting then
-				Lighting.FogStart = 1e7
-				Lighting.FogEnd = 1e7
-				for _, obj in ipairs(Lighting:GetDescendants()) do
-					if obj:IsA("Atmosphere") then
-						obj.Density = 0
-					end
-				end
-			end
-		end)
-	else
-		pcall(function()
-			if OriginalRenderState.StreamingEnabled ~= nil then
-				pcall(function()
-					Workspace.StreamingEnabled = OriginalRenderState.StreamingEnabled
-				end)
-			end
-			if OriginalRenderState.StreamingMinRadius ~= nil then
-				Workspace.StreamingMinRadius = OriginalRenderState.StreamingMinRadius
-			end
-			if OriginalRenderState.StreamingTargetRadius ~= nil then
-				Workspace.StreamingTargetRadius = OriginalRenderState.StreamingTargetRadius
-			end
-			if OriginalRenderState.StreamingMaxRadius ~= nil then
-				Workspace.StreamingMaxRadius = OriginalRenderState.StreamingMaxRadius
-			end
-		end)
-		pcall(function()
-			if LocalPlayer and OriginalRenderState.CameraMaxZoomDistance ~= nil then
-				LocalPlayer.CameraMaxZoomDistance = OriginalRenderState.CameraMaxZoomDistance
-			end
-		end)
-		pcall(function()
-			if Lighting then
-				if OriginalRenderState.FogStart ~= nil then Lighting.FogStart = OriginalRenderState.FogStart end
-				if OriginalRenderState.FogEnd ~= nil then Lighting.FogEnd = OriginalRenderState.FogEnd end
-				for atm, origDensity in pairs(OriginalRenderState.AtmosphereDensities) do
-					if atm and atm.Parent and atm:IsA("Atmosphere") then
-						atm.Density = origDensity
-					end
-				end
-			end
-		end)
-	end
-end
-
 local function isSilentActive()
-	return Config.Enabled and not pausedByVehicle
+	return Config.Enabled == true and not pausedByVehicle
 end
 
+-- ============================================================================
+-- 5. QUẢN LÝ SAVE / LOAD CẤU HÌNH
+-- ============================================================================
 local function cyclePreset(list, currentVal, fallback)
-	local nextIdx = 1
 	for i, v in ipairs(list) do
 		if v == currentVal then
-			nextIdx = (i % #list) + 1
-			break
+			return list[(i % #list) + 1]
 		end
 	end
-	return list[nextIdx] or fallback
+	return fallback
 end
 
 local function setSaveStatus(msg, isGood)
-	if SaveStatusLabel then
-		SaveStatusLabel.Text = tostring(msg)
-		SaveStatusLabel.TextColor3 = isGood and Color3.fromRGB(150, 240, 130) or Color3.fromRGB(255, 165, 95)
+	if UI.SaveStatusLabel then
+		UI.SaveStatusLabel.Text = tostring(msg)
+		UI.SaveStatusLabel.TextColor3 = isGood and Color3.fromRGB(150, 240, 130) or Color3.fromRGB(255, 165, 95)
 	end
 end
 
 local function sanitizeSaveName(raw)
 	local trimmed = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if trimmed == "" then
-		return "Default"
-	end
+	if trimmed == "" then return "Default" end
 	return trimmed:gsub("[^%w%-%_]", "_")
 end
 
@@ -320,9 +757,7 @@ end
 
 local function serializeValue(val, depth)
 	depth = depth or 0
-	if depth > 6 then
-		return "nil"
-	end
+	if depth > 6 then return "nil" end
 	local t = typeof(val)
 	if t == "boolean" or t == "number" then
 		return tostring(val)
@@ -349,7 +784,12 @@ local function applyConfigTable(tbl)
 			Config[k] = tbl[k]
 		end
 	end
-	Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 350, 150, 1500)
+	Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 1500, 150, 1500)
+	Config.CrosshairSize = math.clamp(tonumber(Config.CrosshairSize) or 14, 4, 48)
+	Config.PredictionScale = math.clamp(tonumber(Config.PredictionScale) or 1.0, 0.1, 2.5)
+	if not CROSSHAIR_STATIC_COLORS[Config.CrosshairColor] and Config.CrosshairColor ~= "Cầu vồng" then
+		Config.CrosshairColor = "Đỏ"
+	end
 	userDesiredEnabled = Config.Enabled
 end
 
@@ -361,21 +801,14 @@ local function saveConfigByName(rawName)
 		snapshot[k] = Config[k]
 	end
 	MemorySaves[cleanName] = snapshot
-
-	local payload = "return " .. serializeValue(snapshot)
 	if hasFileApi() then
 		ensureSaveFolder()
-		local ok = pcall(writefile, getSaveFilePath(cleanName), payload)
-		if not ok then
-			setSaveStatus("Đã lưu tạm: " .. cleanName, false)
-			return
-		end
+		pcall(writefile, getSaveFilePath(cleanName), "return " .. serializeValue(snapshot))
 	end
 	setSaveStatus("Đã lưu: " .. cleanName, true)
 end
 
 local function saveAutoLoadMeta(enabled, cleanName)
-	MemoryAutoLoadName = enabled and cleanName or nil
 	if hasFileApi() then
 		ensureSaveFolder()
 		pcall(writefile, AUTO_LOAD_META_FILE, "return " .. serializeValue({
@@ -420,315 +853,280 @@ local function loadConfigByName(rawName, silentMode)
 					if okRun and type(data) == "table" then
 						applyConfigTable(data)
 						Config.SaveName = cleanName
-						if not silentMode then
-							setSaveStatus("Đã tải save: " .. cleanName, true)
-						end
+						if not silentMode then setSaveStatus("Đã tải save: " .. cleanName, true) end
 						return true
 					end
 				end
 			end
 		end
 	end
-
 	if MemorySaves[cleanName] then
 		applyConfigTable(MemorySaves[cleanName])
 		Config.SaveName = cleanName
-		if not silentMode then
-			setSaveStatus("Đã tải save: " .. cleanName, true)
-		end
+		if not silentMode then setSaveStatus("Đã tải save: " .. cleanName, true) end
 		return true
 	end
-
-	if not silentMode then
-		setSaveStatus("Không tìm thấy: " .. cleanName, false)
-	end
+	if not silentMode then setSaveStatus("Không tìm thấy: " .. cleanName, false) end
 	return false
 end
 
 local function deleteConfigByName(rawName)
 	local cleanName = sanitizeSaveName(rawName)
-	local deleted = false
-	if MemorySaves[cleanName] then
-		MemorySaves[cleanName] = nil
-		deleted = true
-	end
+	MemorySaves[cleanName] = nil
 	if hasFileApi() and type(delfile) == "function" then
-		local path = getSaveFilePath(cleanName)
-		local exists = false
-		pcall(function() exists = isfile(path) end)
-		if exists then
-			local ok = pcall(delfile, path)
-			if ok then deleted = true end
-		end
+		pcall(function()
+			local path = getSaveFilePath(cleanName)
+			if isfile(path) then delfile(path) end
+		end)
 	end
-	if deleted then
-		setSaveStatus("Đã xóa save: " .. cleanName, true)
-	else
-		setSaveStatus("Chưa có save tên: " .. cleanName, false)
+	setSaveStatus("Đã xóa save: " .. cleanName, true)
+end
+
+-- ============================================================================
+-- 6. ĐỒNG BỘ GIAO DIỆN TÁCH RỜI, FOV, TÂM ẢO & ESP
+-- ============================================================================
+local function disableAutoLocalizeRecursive(root)
+	if not root then return end
+	pcall(function()
+		if root:IsA("GuiObject") or root:IsA("LayerCollector") then
+			root.AutoLocalize = false
+		end
+	end)
+	for _, desc in ipairs(root:GetDescendants()) do
+		pcall(function()
+			if desc:IsA("GuiObject") or desc:IsA("LayerCollector") then
+				desc.AutoLocalize = false
+			end
+		end)
 	end
 end
 
-local function getToggleTriggerFOVText() return Config.ShowTriggerFOV and "FOV Tự bắn: HIỆN" or "FOV Tự bắn: ẨN" end
-local function getAutoSeatText() return Config.AutoSeatToggle and "Tự tắt khi lên xe: BẬT" or "Tự tắt khi lên xe: TẮT" end
-local function getAntiKickText() return Config.AntiKickClient and "Siêu Antiban/Kick: BẬT" or "Siêu Antiban/Kick: TẮT" end
-local function getSafeAngleText() return Config.SafeAngleClamp and ("Lách góc Server (" .. tostring(Config.MaxSafeAngleDeg) .. "°): BẬT") or "Lách góc Server: TẮT" end
-local function getAimModeText() return "Aim Mode: " .. tostring(Config.AimMode) end
-local function getTargetPartText() return "Mục tiêu: " .. tostring(Config.TargetPart) end
-local function getHeadshotChanceText() return "Tỷ lệ HS (Random): " .. tostring(Config.HeadshotChance) .. "%" end
-local function getMaxDistText()
-	if Config.MaxDistance <= 0 then return "Tầm bắn: Không giới hạn" end
-	return "Tầm bắn: " .. tostring(Config.MaxDistance)
+local function sampleTitaniumColor(phase)
+	local p = phase % 1
+	if p < 0 then p = p + 1 end
+	local kps = ANIUM_TITANIUM_SEQUENCE.Keypoints
+	for i = 1, #kps - 1 do
+		local a = kps[i]
+		local b = kps[i + 1]
+		if p >= a.Time and p <= b.Time then
+			local span = math.max(0.0001, b.Time - a.Time)
+			return a.Value:Lerp(b.Value, (p - a.Time) / span)
+		end
+	end
+	return kps[1].Value
 end
-local function getAutoSmartText() return Config.AutoSmartAim and "Siêu đoán hướng: BẬT" or "Siêu đoán hướng: TẮT" end
-local function getNoRecoilText() return Config.NoRecoil and "Không rung tâm: BẬT" or "Không rung tâm: TẮT" end
-local function getStraightBulletText() return Config.StraightBullet and "Đạn thẳng: BẬT" or "Đạn thẳng: TẮT" end
-local function getSevenFingerText() return Config.SevenFingerGesture and "7 ngón ẩn/mở: BẬT" or "7 ngón ẩn/mở: TẮT" end
-local function getFarRenderText() return Config.FarRender and "Nhìn map xa: BẬT" or "Nhìn map xa: TẮT" end
-local function getTriggerBotText() return Config.TriggerBot and "Tự bắn khi chỉ địch: BẬT" or "Tự bắn khi chỉ địch: TẮT" end
-local function getTriggerWallText() return Config.TriggerBotWallCheck and "WallCheck tự bắn: BẬT" or "WallCheck tự bắn: TẮT" end
-local function getESPEnabledText() return Config.ESPEnabled and "ESP Tổng: BẬT" or "ESP Tổng: TẮT" end
-local function getESPBoxText() return Config.ESPBox and "ESP Box 2D: BẬT" or "ESP Box 2D: TẮT" end
-local function getESPFixedSizeText() return Config.ESPFixedSize and "Box Cố Định: BẬT" or "Box Co Giãn: BẬT" end
-local function getESPStanceText() return Config.ESPStanceLabel and "Nhãn Đứng/Ngồi/Nằm: BẬT" or "Nhãn Đứng/Ngồi/Nằm: TẮT" end
-local function getESPHealthText() return Config.ESPHealthBar and "Thanh máu dọc: BẬT" or "Thanh máu dọc: TẮT" end
-local function getESPDistText() return Config.ESPDistance and "ESP Khoảng cách: BẬT" or "ESP Khoảng cách: TẮT" end
-local function getESPWallText() return Config.ESPWallCheck and "WallCheck ESP: BẬT" or "WallCheck ESP: TẮT" end
-local function getESPDistRangeText() return "Khoảng cách ESP: " .. tostring(Config.ESPMaxDistance) .. "m" end
-local function getAutoLoadText() return Config.AutoLoadEnabled and "Auto Load Save: BẬT" or "Auto Load Save: TẮT" end
+
+local function updateTabScrollbarTitanium(clock)
+	local t = clock or elapsedClock
+	for idx, page in pairs(UI.PageFrames) do
+		if page then
+			local phase = (t * 0.22) + (tonumber(idx) or 0) * 0.15
+			page.ScrollBarImageColor3 = sampleTitaniumColor(phase)
+		end
+	end
+end
+
+local function applyStaticPanelTitleStyle()
+	if UI.PanelTitleLabel then
+		UI.PanelTitleLabel.TextColor3 = COLOR_PANEL_TITLE_WHITE
+	end
+end
+
+local function getCrosshairColorValue(clock)
+	if Config.CrosshairColor == "Cầu vồng" then
+		return Color3.fromHSV(((clock or elapsedClock) * 0.35) % 1, 1, 1)
+	end
+	return CROSSHAIR_STATIC_COLORS[Config.CrosshairColor] or Color3.fromRGB(255, 50, 50)
+end
+
+local function applyCrosshairColorToBars(col)
+	for _, bar in ipairs(UI.CrosshairBars) do
+		if bar then bar.BackgroundColor3 = col end
+	end
+end
+
+local function updateCrosshairVisual(clock)
+	if not UI.CrosshairFrame then return end
+	local sz = math.clamp(tonumber(Config.CrosshairSize) or 14, 4, 48)
+	Config.CrosshairSize = sz
+	UI.CrosshairFrame.Visible = Config.CrosshairEnabled == true
+
+	local armLen = math.max(2, math.floor(sz * 0.45 + 0.5))
+	local thickness = math.max(1, math.floor(sz * 0.14 + 0.5))
+	if thickness % 2 == 0 and sz >= 10 then
+		thickness = thickness + 1
+	end
+	local gap = math.max(1, math.floor(sz * 0.22 + 0.5))
+
+	local topBar, botBar, leftBar, rightBar = UI.CrosshairBars[1], UI.CrosshairBars[2], UI.CrosshairBars[3], UI.CrosshairBars[4]
+	if topBar then
+		topBar.Size = UDim2.new(0, thickness, 0, armLen)
+		topBar.Position = UDim2.new(0.5, -math.floor(thickness * 0.5), 0.5, -(gap + armLen))
+	end
+	if botBar then
+		botBar.Size = UDim2.new(0, thickness, 0, armLen)
+		botBar.Position = UDim2.new(0.5, -math.floor(thickness * 0.5), 0.5, gap)
+	end
+	if leftBar then
+		leftBar.Size = UDim2.new(0, armLen, 0, thickness)
+		leftBar.Position = UDim2.new(0.5, -(gap + armLen), 0.5, -math.floor(thickness * 0.5))
+	end
+	if rightBar then
+		rightBar.Size = UDim2.new(0, armLen, 0, thickness)
+		rightBar.Position = UDim2.new(0.5, gap, 0.5, -math.floor(thickness * 0.5))
+	end
+
+	if Config.CrosshairEnabled then
+		applyCrosshairColorToBars(getCrosshairColorValue(clock))
+	end
+	if UI.CrosshairSizeLabel then
+		UI.CrosshairSizeLabel.Text = "Cỡ tâm ảo: " .. tostring(sz)
+	end
+end
+
 local function shouldTargetPlayers() return Config.AimMode == "Player" or Config.AimMode == "Player + NPC" end
 local function shouldTargetNpcs() return Config.AimMode == "NPC" or Config.AimMode == "Player + NPC" end
 
+local function getButtonTextForKey(key)
+	if key == "Prediction" then return Config.PredictionEnabled and "Đoán hướng đi: BẬT" or "Đoán hướng đi: TẮT" end
+	if key == "PredictionScale" then return "Hệ số đoán hướng: " .. tostring(Config.PredictionScale or 1.0) .. "x" end
+	if key == "FixDame" then return Config.FixDameSilent and "Fix Dame Silent: BẬT" or "Fix Dame Silent: TẮT" end
+	if key == "ScopeFix" then return Config.ScopeStableFix and "Ổn định ống ngắm: BẬT" or "Ổn định ống ngắm: TẮT" end
+	if key == "FullWeapons" then return Config.FullWeaponsHook and "Full Súng / 1 Viên: BẬT" or "Full Súng / 1 Viên: TẮT" end
+	if key == "BulletTeleport" then return Config.BulletTeleport and "Đạn dịch chuyển: BẬT" or "Đạn dịch chuyển: TẮT" end
+	if key == "BulletTpDist" then return "Đạn cách địch: " .. tostring(Config.BulletTeleportDist or 1) .. "m" end
+	if key == "HookRemotes" then return Config.HookRemotes and "Hook Remote đạn: BẬT" or "Hook Remote đạn: TẮT" end
+	if key == "Crosshair" then return Config.CrosshairEnabled and "Tâm ảo giữa màn: BẬT" or "Tâm ảo giữa màn: TẮT" end
+	if key == "CrosshairColor" then return "Màu tâm ảo: " .. tostring(Config.CrosshairColor or "Đỏ") end
+	if key == "AutoSeat" then return Config.AutoSeatToggle and "Tự tắt khi lên xe: BẬT" or "Tự tắt khi lên xe: TẮT" end
+	if key == "AntiKick" then return Config.AntiKickClient and "Siêu Antiban/Kick: BẬT" or "Siêu Antiban/Kick: TẮT" end
+	if key == "SafeAngle" then
+		return Config.SafeAngleClamp and ("Lách góc Server (" .. tostring(Config.MaxSafeAngleDeg) .. "°): BẬT") or "Lách góc Server: TẮT"
+	end
+	if key == "AimMode" then return "Aim Mode: " .. tostring(Config.AimMode) end
+	if key == "TargetPart" then return "Mục tiêu: " .. tostring(Config.TargetPart) end
+	if key == "HeadshotChance" then return "Tỷ lệ Random Head: " .. tostring(Config.HeadshotChance) .. "%" end
+	if key == "ToggleFOV" then return Config.ShowFOV and "FOV Silent: HIỆN" or "FOV Silent: ẨN" end
+	if key == "WallCheck" then return Config.WallCheck and "WallCheck Silent: BẬT" or "WallCheck Silent: TẮT" end
+	if key == "SevenFinger" then return Config.SevenFingerGesture and "7 ngón ẩn/mở: BẬT" or "7 ngón ẩn/mở: TẮT" end
+	if key == "ESPEnabled" then return Config.ESPEnabled and "ESP Tổng: BẬT" or "ESP Tổng: TẮT" end
+	if key == "ESPTeamCheck" then return Config.ESPTeamCheck and "ESP Check Đội: BẬT" or "ESP Check Đội: TẮT" end
+	if key == "ESPWallCheck" then return Config.ESPWallCheck and "ESP Wall Check: BẬT" or "ESP Wall Check: TẮT" end
+	if key == "ESPStance" then return Config.ESPStance and "Đứng / Ngồi / Nằm: BẬT" or "Đứng / Ngồi / Nằm: TẮT" end
+	if key == "ESPBox" then return Config.ESPBox and "ESP Box 2D: BẬT" or "ESP Box 2D: TẮT" end
+	if key == "ESPHealth" then return Config.ESPHealthBar and "Thanh máu dọc: BẬT" or "Thanh máu dọc: TẮT" end
+	if key == "ESPDist" then return Config.ESPDistance and "ESP Khoảng cách: BẬT" or "ESP Khoảng cách: TẮT" end
+	if key == "AutoLoad" then return Config.AutoLoadEnabled and "Auto Load Save: BẬT" or "Auto Load Save: TẮT" end
+	if key == "DebugLog" then return Config.DebugLog and "Debug Log: BẬT" or "Debug Log: TẮT" end
+	return ""
+end
+
+local function isButtonActiveState(key)
+	if key == "Prediction" then return Config.PredictionEnabled end
+	if key == "FixDame" then return Config.FixDameSilent end
+	if key == "ScopeFix" then return Config.ScopeStableFix end
+	if key == "FullWeapons" then return Config.FullWeaponsHook end
+	if key == "BulletTeleport" then return Config.BulletTeleport end
+	if key == "HookRemotes" then return Config.HookRemotes end
+	if key == "Crosshair" then return Config.CrosshairEnabled end
+	if key == "AutoSeat" then return Config.AutoSeatToggle end
+	if key == "AntiKick" then return Config.AntiKickClient end
+	if key == "SafeAngle" then return Config.SafeAngleClamp end
+	if key == "SevenFinger" then return Config.SevenFingerGesture end
+	if key == "ESPEnabled" then return Config.ESPEnabled end
+	if key == "ESPTeamCheck" then return Config.ESPTeamCheck end
+	if key == "ESPWallCheck" then return Config.ESPWallCheck end
+	if key == "ESPStance" then return Config.ESPStance end
+	if key == "ESPBox" then return Config.ESPBox end
+	if key == "ESPHealth" then return Config.ESPHealthBar end
+	if key == "ESPDist" then return Config.ESPDistance end
+	return false
+end
+
 local function updateFOVVisual()
 	local active = isSilentActive()
-	if FOVFrame then
-		FOVFrame.Size = UDim2.new(0, Config.FOVRadius * 2, 0, Config.FOVRadius * 2)
-		FOVFrame.Visible = active and Config.ShowFOV
+	local cam = Workspace.CurrentCamera
+	if UI.FOVFrame then
+		local visRadius = getEffectiveScreenFOVRadius(cam, Config.FOVRadius)
+		UI.FOVFrame.Size = UDim2.new(0, visRadius * 2, 0, visRadius * 2)
+		UI.FOVFrame.Visible = active and Config.ShowFOV
 	end
-	if FOVLabel then
-		FOVLabel.Text = "FOV Silent: " .. tostring(Config.FOVRadius)
-	end
-	if TriggerFOVFrame then
-		local clampedTrigFOV = math.clamp(Config.TriggerFOVRadius, 1, 10)
-		Config.TriggerFOVRadius = clampedTrigFOV
-		TriggerFOVFrame.Size = UDim2.new(0, clampedTrigFOV * 2, 0, clampedTrigFOV * 2)
-		TriggerFOVFrame.Visible = (not pausedByVehicle) and Config.TriggerBot and Config.ShowTriggerFOV
-	end
-	if TriggerFOVLabel then
-		TriggerFOVLabel.Text = "FOV Tự bắn: " .. tostring(Config.TriggerFOVRadius)
-	end
-	if ESPDistLabel then
-		Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 350, 150, 1500)
-		ESPDistLabel.Text = getESPDistRangeText()
+	if UI.FOVLabel then UI.FOVLabel.Text = "FOV Silent: " .. tostring(Config.FOVRadius) end
+	updateCrosshairVisual(elapsedClock)
+	if UI.ESPDistLabel then
+		Config.ESPMaxDistance = math.clamp(tonumber(Config.ESPMaxDistance) or 1500, 150, 1500)
+		UI.ESPDistLabel.Text = "Khoảng cách ESP: " .. tostring(Config.ESPMaxDistance) .. "m"
 	end
 end
 
 local function refreshSilentToggleButton()
-	if not ToggleSilentBtn then return end
+	local btn = UI.Buttons["SilentAim"]
+	if not btn then return end
 	if pausedByVehicle and Config.Enabled then
-		ToggleSilentBtn.Text = "Silent Aim: TẠM TẮT (Xe)"
-		ToggleSilentBtn.BackgroundColor3 = Color3.fromRGB(165, 115, 25)
+		btn.Text = "Silent Aim: TẠM TẮT (Xe)"
+		btn.BackgroundColor3 = Color3.fromRGB(165, 115, 25)
 	elseif Config.Enabled then
-		ToggleSilentBtn.Text = "Silent Aim: BẬT"
-		ToggleSilentBtn.BackgroundColor3 = Color3.fromRGB(56, 118, 29)
+		btn.Text = "Silent Aim: BẬT"
+		btn.BackgroundColor3 = Color3.fromRGB(56, 118, 29)
 	else
-		ToggleSilentBtn.Text = "Silent Aim: TẮT"
-		ToggleSilentBtn.BackgroundColor3 = COLOR_ITEM_DARK
+		btn.Text = "Silent Aim: TẮT"
+		btn.BackgroundColor3 = COLOR_ITEM_DARK
 	end
 end
 
 local function syncAllUiTexts()
 	refreshSilentToggleButton()
-	if ToggleTriggerFOVBtn then ToggleTriggerFOVBtn.Text = getToggleTriggerFOVText() end
-	if AutoSeatBtn then
-		AutoSeatBtn.Text = getAutoSeatText()
-		AutoSeatBtn.BackgroundColor3 = Config.AutoSeatToggle and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+	for key, btn in pairs(UI.Buttons) do
+		if key ~= "SilentAim" and btn then
+			btn.Text = getButtonTextForKey(key)
+			if key == "BulletTpDist" then
+				btn.BackgroundColor3 = (Config.BulletTeleportDist == 1) and Color3.fromRGB(45, 95, 150) or COLOR_ITEM_DARK
+			elseif key == "AimMode" or key == "TargetPart" or key == "HeadshotChance" or key == "ToggleFOV" or key == "WallCheck" or key == "CrosshairColor" or key == "PredictionScale" or key == "AutoLoad" or key == "DebugLog" then
+				btn.BackgroundColor3 = COLOR_ITEM_DARK
+			else
+				btn.BackgroundColor3 = isButtonActiveState(key) and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+			end
+		end
 	end
-	if AntiKickBtn then
-		AntiKickBtn.Text = getAntiKickText()
-		AntiKickBtn.BackgroundColor3 = Config.AntiKickClient and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if SafeAngleBtn then
-		SafeAngleBtn.Text = getSafeAngleText()
-		SafeAngleBtn.BackgroundColor3 = Config.SafeAngleClamp and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if AimModeBtn then AimModeBtn.Text = getAimModeText() end
-	if ToggleFOVBtn then ToggleFOVBtn.Text = Config.ShowFOV and "FOV Silent: HIỆN" or "FOV Silent: ẨN" end
-	if TargetPartBtn then TargetPartBtn.Text = getTargetPartText() end
-	if HeadshotChanceBtn then HeadshotChanceBtn.Text = getHeadshotChanceText() end
-	if MaxDistBtn then MaxDistBtn.Text = getMaxDistText() end
-	if AutoSmartBtn then AutoSmartBtn.Text = getAutoSmartText() end
-	if NoRecoilBtn then NoRecoilBtn.Text = getNoRecoilText() end
-	if StraightBulletBtn then StraightBulletBtn.Text = getStraightBulletText() end
-	if TeamCheckBtn then TeamCheckBtn.Text = Config.TeamCheck and "Kiểm tra đồng đội: BẬT" or "Kiểm tra đồng đội: TẮT" end
-	if WallCheckBtn then WallCheckBtn.Text = Config.WallCheck and "WallCheck Silent: BẬT" or "WallCheck Silent: TẮT" end
-	if SevenFingerBtn then
-		SevenFingerBtn.Text = getSevenFingerText()
-		SevenFingerBtn.BackgroundColor3 = Config.SevenFingerGesture and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if FarRenderBtn then
-		FarRenderBtn.Text = getFarRenderText()
-		FarRenderBtn.BackgroundColor3 = Config.FarRender and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if TriggerBotBtn then
-		TriggerBotBtn.Text = getTriggerBotText()
-		TriggerBotBtn.BackgroundColor3 = Config.TriggerBot and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if TriggerWallBtn then
-		TriggerWallBtn.Text = getTriggerWallText()
-		TriggerWallBtn.BackgroundColor3 = Config.TriggerBotWallCheck and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPEnabledBtn then
-		ESPEnabledBtn.Text = getESPEnabledText()
-		ESPEnabledBtn.BackgroundColor3 = Config.ESPEnabled and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPBoxBtn then
-		ESPBoxBtn.Text = getESPBoxText()
-		ESPBoxBtn.BackgroundColor3 = Config.ESPBox and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPFixedSizeBtn then
-		ESPFixedSizeBtn.Text = getESPFixedSizeText()
-		ESPFixedSizeBtn.BackgroundColor3 = Config.ESPFixedSize and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPStanceBtn then
-		ESPStanceBtn.Text = getESPStanceText()
-		ESPStanceBtn.BackgroundColor3 = Config.ESPStanceLabel and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPHealthBtn then
-		ESPHealthBtn.Text = getESPHealthText()
-		ESPHealthBtn.BackgroundColor3 = Config.ESPHealthBar and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPDistBtn then
-		ESPDistBtn.Text = getESPDistText()
-		ESPDistBtn.BackgroundColor3 = Config.ESPDistance and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if ESPWallBtn then
-		ESPWallBtn.Text = getESPWallText()
-		ESPWallBtn.BackgroundColor3 = Config.ESPWallCheck and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end
-	if AutoLoadToggleBtn then AutoLoadToggleBtn.Text = getAutoLoadText() end
-	if DebugLogBtn then DebugLogBtn.Text = Config.DebugLog and "Debug Log: BẬT" or "Debug Log: TẮT" end
-	if SaveNameBox then SaveNameBox.Text = tostring(Config.SaveName or "Default") end
+	if UI.SaveNameBox then UI.SaveNameBox.Text = tostring(Config.SaveName or "Default") end
 	updateFOVVisual()
+	updateTabScrollbarTitanium(elapsedClock)
+	applyStaticPanelTitleStyle()
+	disableAutoLocalizeRecursive(UI.ScreenGui)
 end
 
-local function isLocalPlayerOnVehicleOrMovingPlatform()
+local function isLocalPlayerOnVehicleOrMovingPlatform(myChar)
 	if not Config.AutoSeatToggle then return false end
-	local char = LocalPlayer.Character
+	local char = myChar or LocalPlayer.Character
 	if not char then return false end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	local hrp = char:FindFirstChild("HumanoidRootPart")
-
-	if hum and ((hum.SeatPart and hum.SeatPart:IsA("BasePart")) or hum.Sit) then
-		return true
-	end
-	if hrp and hrp:IsA("BasePart") then
-		local rootAssembly = hrp:GetRootPart()
-		if rootAssembly and rootAssembly ~= hrp and rootAssembly:IsA("BasePart") then
-			local rootVel = rootAssembly.AssemblyLinearVelocity
-			if isFiniteVector3(rootVel) and rootVel.Magnitude > 4 then return true end
-		end
-		local hrpVel = hrp.AssemblyLinearVelocity
-		local moveMag = hum and hum.MoveDirection.Magnitude or 0
-		if isFiniteVector3(hrpVel) and moveMag < 0.08 and hrpVel.Magnitude > 5.5 then
-			return true
-		end
-	end
-	return false
+	local hum = findAnyHumanoid(char)
+	return hum and ((hum.SeatPart and hum.SeatPart:IsA("BasePart")) or hum.Sit) or false
 end
 
-local function syncVehicleAutoState()
-	local onMovingVehicleOrPlatform = isLocalPlayerOnVehicleOrMovingPlatform()
-	if onMovingVehicleOrPlatform ~= pausedByVehicle then
-		pausedByVehicle = onMovingVehicleOrPlatform
-		Config.Enabled = not pausedByVehicle and userDesiredEnabled
+local function syncVehicleAutoState(myChar)
+	local seated = isLocalPlayerOnVehicleOrMovingPlatform(myChar)
+	if seated ~= pausedByVehicle then
+		pausedByVehicle = seated
+		Config.Enabled = userDesiredEnabled and not pausedByVehicle
+		if not Config.Enabled then
+			ActiveTargetPart = nil
+			ActiveAimPos = nil
+			ActiveTeleportPos = nil
+		end
 		refreshSilentToggleButton()
 		updateFOVVisual()
 	end
 end
 
-local function isTargetOnVehicleOrMovingPlatform(model, part, hum)
-	if not model then return false end
-	if hum and (hum.Sit or (hum.SeatPart and hum.SeatPart:IsA("BasePart"))) then
-		return true
-	end
-	local hrp = model:FindFirstChild("HumanoidRootPart")
-	if hrp and hrp:IsA("BasePart") then
-		local vel = hrp.AssemblyLinearVelocity
-		if isFiniteVector3(vel) and hum and hum.MoveDirection.Magnitude < 0.05 and vel.Magnitude > 4 then
-			return true
-		end
-	end
-	if part and part:IsA("BasePart") then
-		local rootAssembly = part:GetRootPart()
-		if rootAssembly and rootAssembly ~= part and isFiniteVector3(rootAssembly.AssemblyLinearVelocity) then
-			if rootAssembly.AssemblyLinearVelocity.Magnitude > 5 then return true end
-		end
-	end
-	return false
-end
-
-local function pickModelTargetPart(model)
-	if not model then return nil end
-	local head = model:FindFirstChild("Head")
-	local hrp = model:FindFirstChild("HumanoidRootPart")
-	local torso = model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
-
-	if Config.TargetPart == "Random" then
-		local hasHead = head and head:IsA("BasePart")
-		local fallbackBody = (hrp and hrp:IsA("BasePart") and hrp) or (torso and torso:IsA("BasePart") and torso) or nil
-		if hasHead and fallbackBody then
-			local chance = math.clamp(tonumber(Config.HeadshotChance) or 50, 0, 100)
-			return (math.random(1, 100) <= chance) and head or fallbackBody
-		end
-		return (hasHead and head) or fallbackBody or nil
-	end
-
-	local chosen = model:FindFirstChild(Config.TargetPart)
-	if chosen and chosen:IsA("BasePart") then
-		return chosen
-	end
-	if hrp and hrp:IsA("BasePart") then return hrp end
-	if torso and torso:IsA("BasePart") then return torso end
-	return (head and head:IsA("BasePart")) and head or nil
-end
-
-local function mountGui(gui)
-	local mounted = false
-	if type(gethui) == "function" then
-		local ok, hui = pcall(gethui)
-		if ok and hui then
-			mounted = pcall(function() gui.Parent = hui end)
-		end
-	end
-	if not mounted then
-		local okCore, core = pcall(function() return game:GetService("CoreGui") end)
-		if okCore and core then
-			mounted = pcall(function() gui.Parent = core end)
-		end
-	end
-	if not mounted then
-		local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 10)
-		if playerGui then
-			mounted = pcall(function() gui.Parent = playerGui end)
-		end
-	end
-	return mounted
-end
-
-local MENU_WIDTH = 340
-local MENU_OPEN_HEIGHT = 248
-local MENU_MIN_HEIGHT = 32
-local H_SQUARE_SIZE = 42
-
 local function switchTab(tabName)
 	Config.ActiveTab = tabName
-	for name, page in pairs(PageFrames) do
+	for name, page in pairs(UI.PageFrames) do
 		if page then
-			page.Visible = (name == tabName)
+			page.Visible = isPanelOpen and (name == tabName)
 			if page.Visible then page.CanvasPosition = Vector2.new(0, 0) end
 		end
 	end
-	for name, btn in pairs(TabButtons) do
+	for name, btn in pairs(UI.TabButtons) do
 		if btn then
 			local selected = (name == tabName)
 			btn.TextColor3 = selected and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(165, 170, 180)
@@ -737,119 +1135,151 @@ local function switchTab(tabName)
 	end
 end
 
-local function applyMenuVisibilityAndMinimize()
-	if not MainFrame then return end
-	if isMenuHiddenByGesture then
-		MainFrame.Visible = false
-		return
+local function updateFourCornerWaterHButton(clock)
+	local activeFlood = (not isHiddenByGesture) and isPanelOpen
+	if UI.HButton then
+		UI.HButton.BackgroundColor3 = COLOR_H_BLACK_BG
+		UI.HButton.Text = ""
 	end
-	MainFrame.Visible = true
-	if isMinimized then
-		if TopBar then TopBar.Visible = false end
-		if TabBar then TabBar.Visible = false end
-		for _, page in pairs(PageFrames) do
-			if page then page.Visible = false end
+	if UI.HButtonStroke then
+		UI.HButtonStroke.Color = COLOR_H_BLACK_BORDER
+		UI.HButtonStroke.Thickness = 2.4
+	end
+	if UI.HBaseLabel then
+		UI.HBaseLabel.Text = "H"
+		UI.HBaseLabel.TextColor3 = activeFlood and Color3.fromRGB(255, 255, 255) or COLOR_H_ORANGE_TEXT
+	end
+	if UI.HGradient then
+		UI.HGradient.Enabled = activeFlood
+		if activeFlood then
+			local t = clock or elapsedClock
+			local travel = ((t * 0.18) % 1.0) * 1.4 - 0.7
+			UI.HGradient.Offset = Vector2.new(travel, -travel)
 		end
-		if HButton then
-			HButton.Visible = true
-			HButton.TextColor3 = COLOR_H_ORANGE_TEXT
-		end
-		MainFrame.BackgroundTransparency = 1
-		MainFrame.Size = UDim2.new(0, H_SQUARE_SIZE, 0, H_SQUARE_SIZE)
-		if mainStroke then mainStroke.Enabled = false end
-		if HButtonStroke then
-			HButtonStroke.Color = COLOR_H_BLACK_BORDER
-			HButtonStroke.Thickness = 2.4
-		end
+	end
+	if UI.PanelStrokeGradient then
+		local t = clock or elapsedClock
+		UI.PanelStrokeGradient.Rotation = (t * 28) % 360
+	end
+	updateTabScrollbarTitanium(clock)
+	applyStaticPanelTitleStyle()
+end
+
+local function applyDetachedLayoutState()
+	if isHiddenByGesture then
+		if UI.HubFrame then UI.HubFrame.Visible = false end
+		if UI.PanelFrame then UI.PanelFrame.Visible = false end
 	else
-		if HButton then HButton.Visible = false end
-		if TopBar then TopBar.Visible = true end
-		if TabBar then TabBar.Visible = true end
-		MainFrame.BackgroundTransparency = 0
-		MainFrame.Size = UDim2.new(0, MENU_WIDTH, 0, MENU_OPEN_HEIGHT)
-		if mainStroke then mainStroke.Enabled = true end
-		switchTab(Config.ActiveTab)
+		if UI.HubFrame then UI.HubFrame.Visible = true end
+		if UI.PanelFrame then UI.PanelFrame.Visible = isPanelOpen end
+		if isPanelOpen then
+			switchTab(Config.ActiveTab)
+		end
 	end
+	updateFourCornerWaterHButton(elapsedClock)
+end
+
+local function mountGui(gui)
+	if not gui then return false end
+	gui.Enabled = true
+	gui.AutoLocalize = false
+	gui.DisplayOrder = 2147483647
+	disableAutoLocalizeRecursive(gui)
+
+	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if not pg then
+		pcall(function() pg = LocalPlayer:WaitForChild("PlayerGui", 5) end)
+	end
+	if pg then
+		local okPg = pcall(function() gui.Parent = pg end)
+		if okPg and gui.Parent == pg then return true end
+	end
+
+	local okCore = pcall(function() gui.Parent = game:GetService("CoreGui") end)
+	if okCore and gui.Parent then return true end
+
+	local okHui = pcall(function()
+		if type(gethui) == "function" then
+			local h = gethui()
+			if h then gui.Parent = h end
+		end
+	end)
+	return okHui and gui.Parent ~= nil
 end
 
 -- ============================================================================
--- ESP MODULE (ĐÃ THAY TỪ SCRIPT MỚI, GIỮ NGUYÊN NHÃN TƯ THẾ & BOX CỐ ĐỊNH)
+-- 7. HỆ THỐNG ESP
 -- ============================================================================
 local function getOrCreateEspEntry(index)
-	if EspVisualPool[index] then
-		return EspVisualPool[index]
-	end
-	if not ESPContainer then return nil end
+	if EspVisualPool[index] then return EspVisualPool[index] end
+	if not UI.ESPContainer then return nil end
 
 	local boxFrame = Instance.new("Frame")
-	boxFrame.Name = "EspBox_" .. tostring(index)
 	boxFrame.BackgroundTransparency = 1
 	boxFrame.BorderSizePixel = 0
 	boxFrame.Visible = false
 	boxFrame.Active = false
 	boxFrame.ZIndex = 4
-	boxFrame.Parent = ESPContainer
+	boxFrame.Parent = UI.ESPContainer
 
 	local boxStroke = Instance.new("UIStroke")
 	boxStroke.Color = COLOR_ESP_CLEAR_GREEN
 	boxStroke.Thickness = 1.6
 	boxStroke.Parent = boxFrame
 
-	local stanceLabel = Instance.new("TextLabel")
-	stanceLabel.Name = "EspStance_" .. tostring(index)
-	stanceLabel.BackgroundTransparency = 1
-	stanceLabel.TextColor3 = Color3.fromRGB(255, 235, 110)
-	stanceLabel.TextStrokeColor3 = Color3.fromRGB(10, 10, 14)
-	stanceLabel.TextStrokeTransparency = 0.15
-	stanceLabel.Font = Enum.Font.GothamBold
-	stanceLabel.TextSize = 11
-	stanceLabel.Text = ""
-	stanceLabel.Visible = false
-	stanceLabel.Active = false
-	stanceLabel.ZIndex = 5
-	stanceLabel.Parent = ESPContainer
-
 	local hpBg = Instance.new("Frame")
-	hpBg.Name = "EspHpBg_" .. tostring(index)
-	hpBg.BackgroundColor3 = Color3.fromRGB(15, 16, 20)
-	hpBg.BackgroundTransparency = 0.25
+	hpBg.BackgroundColor3 = Color3.fromRGB(12, 13, 16)
+	hpBg.BackgroundTransparency = 0.12
 	hpBg.BorderSizePixel = 0
 	hpBg.Visible = false
 	hpBg.Active = false
 	hpBg.ZIndex = 4
-	hpBg.Parent = ESPContainer
+	hpBg.Parent = UI.ESPContainer
 
 	local hpFill = Instance.new("Frame")
-	hpFill.Name = "EspHpFill_" .. tostring(index)
 	hpFill.BackgroundColor3 = COLOR_HP_HIGH_GREEN
 	hpFill.BorderSizePixel = 0
 	hpFill.Size = UDim2.new(1, 0, 1, 0)
-	hpFill.Position = UDim2.new(0, 0, 0, 0)
 	hpFill.Active = false
 	hpFill.ZIndex = 5
 	hpFill.Parent = hpBg
 
 	local distLabel = Instance.new("TextLabel")
-	distLabel.Name = "EspDist_" .. tostring(index)
+	distLabel.AutoLocalize = false
 	distLabel.BackgroundTransparency = 1
 	distLabel.TextColor3 = Color3.fromRGB(245, 248, 255)
 	distLabel.TextStrokeColor3 = Color3.fromRGB(10, 10, 14)
 	distLabel.TextStrokeTransparency = 0.15
 	distLabel.Font = Enum.Font.GothamBold
 	distLabel.TextSize = 11
-	distLabel.Text = ""
 	distLabel.Visible = false
 	distLabel.Active = false
 	distLabel.ZIndex = 5
-	distLabel.Parent = ESPContainer
+	distLabel.Parent = UI.ESPContainer
+
+	local poseLabel = Instance.new("TextLabel")
+	poseLabel.AutoLocalize = false
+	poseLabel.BackgroundTransparency = 1
+	poseLabel.TextColor3 = Color3.fromRGB(255, 245, 140)
+	poseLabel.TextStrokeColor3 = Color3.fromRGB(10, 10, 14)
+	poseLabel.TextStrokeTransparency = 0.15
+	poseLabel.Font = Enum.Font.GothamBold
+	poseLabel.TextSize = 11
+	poseLabel.Visible = false
+	poseLabel.Active = false
+	poseLabel.ZIndex = 5
+	poseLabel.Parent = UI.ESPContainer
 
 	local entry = {
 		box = boxFrame,
 		stroke = boxStroke,
-		stance = stanceLabel,
 		hpBg = hpBg,
 		hpFill = hpFill,
-		dist = distLabel
+		dist = distLabel,
+		pose = poseLabel,
+		lastDistMeters = -1,
+		lastHpRatio = -1,
+		lastPoseText = nil
 	}
 	EspVisualPool[index] = entry
 	return entry
@@ -859,101 +1289,37 @@ local function hideUnusedEspEntries(startIndex)
 	for i = startIndex, #EspVisualPool do
 		local entry = EspVisualPool[i]
 		if entry then
-			if entry.box then entry.box.Visible = false end
-			if entry.stance then entry.stance.Visible = false end
-			if entry.hpBg then entry.hpBg.Visible = false end
-			if entry.dist then entry.dist.Visible = false end
+			if entry.box.Visible then entry.box.Visible = false end
+			if entry.hpBg.Visible then entry.hpBg.Visible = false end
+			if entry.dist.Visible then entry.dist.Visible = false end
+			if entry.pose.Visible then entry.pose.Visible = false end
 		end
 	end
+end
+
+local function getEnemyStanceLabel(model, hum, hrp, head, torso)
+	if not model then return "ĐỨNG", Color3.fromRGB(245, 248, 255) end
+	local anchorPart = (hrp and hrp:IsA("BasePart") and hrp) or (torso and torso:IsA("BasePart") and torso) or (head and head:IsA("BasePart") and head)
+	if anchorPart then
+		local upY = anchorPart.CFrame.UpVector.Y
+		if isFiniteNumber(upY) and math.abs(upY) < 0.22 then
+			return "NẰM", Color3.fromRGB(255, 110, 110)
+		end
+	end
+	if hum and ((hum.SeatPart and hum.SeatPart:IsA("BasePart")) or hum.Sit) then
+		return "NGỒI", Color3.fromRGB(255, 215, 70)
+	end
+	return "ĐỨNG", Color3.fromRGB(245, 248, 255)
 end
 
 local function getHealthColor(ratio)
-	if ratio > 0.6 then
-		return COLOR_HP_HIGH_GREEN
-	elseif ratio >= 0.3 then
-		return COLOR_HP_MID_ORANGE
-	else
-		return COLOR_HP_LOW_RED
-	end
-end
-
-local function getCharacterStanceText(model, hum, hrp, head)
-	local bodyPart = (hrp and hrp:IsA("BasePart") and hrp)
-		or (model and (model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")))
-		or (head and head:IsA("BasePart") and head)
-		or nil
-
-	if bodyPart and bodyPart:IsA("BasePart") and isFiniteVector3(bodyPart.CFrame.UpVector) then
-		local upDot = math.abs(bodyPart.CFrame.UpVector:Dot(Vector3.new(0, 1, 0)))
-		if upDot < 0.42 then
-			return "Nằm"
-		end
-	end
-
-	if hum then
-		local okState, state = pcall(function() return hum:GetState() end)
-		if okState and state then
-			if state == Enum.HumanoidStateType.Seated or state == Enum.HumanoidStateType.PlatformStanding then
-				return "Ngồi"
-			end
-		end
-		if hum.Sit or (hum.SeatPart and hum.SeatPart:IsA("BasePart")) then
-			return "Ngồi"
-		end
-		local hip = tonumber(hum.HipHeight)
-		if hip and hip > 0.1 and hip < 1.15 then
-			return "Ngồi"
-		end
-	end
-
-	return "Đứng"
-end
-
-local function isGhostOrNonSolidPart(inst)
-	if not inst or not inst:IsA("BasePart") then return false end
-	local model = inst:FindFirstAncestorOfClass("Model")
-	if model and model:FindFirstChildOfClass("Humanoid") then
-		return false
-	end
-	if inst.Transparency >= 0.92 then
-		return true
-	end
-	if inst.CanCollide == false and inst.CanQuery == false then
-		return true
-	end
-	return false
-end
-
-local function checkWallOcclusion(model, targetPart, aimPos, hum)
-	local bypassWall = isTargetOnVehicleOrMovingPlatform(model, targetPart, hum)
-	if bypassWall then return false, true end
-
-	local cam = Workspace.CurrentCamera
-	if not cam or not isFiniteVector3(cam.CFrame.Position) then return false, false end
-
-	local origin = cam.CFrame.Position
-	local goalPos = (aimPos and isFiniteVector3(aimPos)) and aimPos or targetPart.Position
-	local direction = goalPos - origin
-	if not isFiniteVector3(direction) or direction.Magnitude <= 0.001 then return false, false end
-
-	SharedWallParams.FilterDescendantsInstances = { LocalPlayer.Character, model }
-	local ok, result = pcall(function()
-		return Workspace:Raycast(origin, direction, SharedWallParams)
-	end)
-	if not ok or not result or not result.Instance then return false, false end
-	if isGhostOrNonSolidPart(result.Instance) then return false, false end
-	return true, false
-end
-
-local function isClearPathWithWallFlag(model, targetPart, aimPos, hum, wallFlag)
-	if not wallFlag then return true end
-	local isBlocked, bypassWall = checkWallOcclusion(model, targetPart, aimPos, hum)
-	if bypassWall then return true end
-	return not isBlocked
+	if ratio > 0.6 then return COLOR_HP_HIGH_GREEN
+	elseif ratio >= 0.3 then return COLOR_HP_MID_ORANGE
+	else return COLOR_HP_LOW_RED end
 end
 
 local function rebuildPlayerCharacterSet()
-	table.clear(PlayerCharacterSet)
+	PlayerCharacterSet = {}
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player.Character then
 			PlayerCharacterSet[player.Character] = true
@@ -961,197 +1327,177 @@ local function rebuildPlayerCharacterSet()
 	end
 end
 
-local function isEnemyPlayer(player)
-	if player == LocalPlayer then return false end
-	if Config.TeamCheck and LocalPlayer.Team and player.Team == LocalPlayer.Team then return false end
-	local char = player.Character
-	if not char or not char.Parent or char == LocalPlayer.Character then return false end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	return hum ~= nil and hum.Health > 0
+local function getTightCharacterBox(model, hum, hrp, head, torso, anchor, cam, vp, stanceText)
+	local rootPos = safePartPos(hrp) or safePartPos(torso) or safePartPos(anchor)
+	if not rootPos then return nil end
+
+	local headPos = safePartPos(head)
+	local currentStance = stanceText or (Config.ESPStance and getEnemyStanceLabel(model, hum, hrp, head, torso) or "ĐỨNG")
+	local hipH = math.clamp((hum and tonumber(hum.HipHeight)) or 2, 0.5, 4.0)
+
+	local topWorldY, botWorldY
+	if currentStance == "NẰM" then
+		local centerY = headPos and headPos.Y or rootPos.Y
+		topWorldY = centerY + 0.75
+		botWorldY = centerY - 0.75
+	elseif currentStance == "NGỒI" then
+		topWorldY = headPos and (headPos.Y + 0.65) or (rootPos.Y + hipH + 1.35)
+		botWorldY = rootPos.Y - math.max(1.2, hipH * 0.65 + 0.55)
+	else
+		topWorldY = headPos and (headPos.Y + 0.7) or (rootPos.Y + hipH + 1.85)
+		botWorldY = rootPos.Y - math.max(1.8, hipH + 0.9)
+	end
+
+	local topPt = Vector3.new(rootPos.X, topWorldY, rootPos.Z)
+	local botPt = Vector3.new(rootPos.X, botWorldY, rootPos.Z)
+	local midPt = Vector3.new(rootPos.X, (topWorldY + botWorldY) * 0.5, rootPos.Z)
+
+	local topScr, topVis = cam:WorldToViewportPoint(topPt)
+	local botScr, botVis = cam:WorldToViewportPoint(botPt)
+	local midScr, midVis = cam:WorldToViewportPoint(midPt)
+
+	if not (topVis and botVis and midVis) then return nil end
+	if not (isFiniteNumber(midScr.Z) and midScr.Z > 0.25) then return nil end
+	if not (isFiniteNumber(topScr.X) and isFiniteNumber(topScr.Y) and isFiniteNumber(botScr.X) and isFiniteNumber(botScr.Y)) then return nil end
+	if topScr.X < -60 or topScr.X > vp.X + 60 or botScr.X < -60 or botScr.X > vp.X + 60 then return nil end
+	if topScr.Y < -60 or topScr.Y > vp.Y + 60 or botScr.Y < -60 or botScr.Y > vp.Y + 60 then return nil end
+
+	local rawTop = math.min(topScr.Y, botScr.Y)
+	local rawBot = math.max(topScr.Y, botScr.Y)
+	local rawH = math.max(6, rawBot - rawTop)
+
+	local boxTop = math.floor(rawTop + 0.5)
+	local boxBot = math.floor(rawBot + 0.5)
+	local boxH = math.floor(math.clamp(boxBot - boxTop, 6, vp.Y * 0.9))
+	local boxW = math.floor(math.clamp(boxH * 0.45, 5, math.max(120, rawH * 0.6)))
+	local centerX = (topScr.X + botScr.X) * 0.5
+	local boxLeft = math.floor(centerX - boxW * 0.5 + 0.5)
+
+	return boxLeft, boxTop, boxW, boxH
 end
 
-local function updateESPVisuals(cam, originPos)
-	if not ESPContainer or not cam or not isFiniteVector3(cam.CFrame.Position) then
-		hideUnusedEspEntries(1)
-		return
-	end
-	if not Config.ESPEnabled or (not Config.ESPBox and not Config.ESPHealthBar and not Config.ESPDistance and not Config.ESPStanceLabel) then
+local function updateESPVisuals(cam, originPos, myChar)
+	if not UI.ESPContainer or not cam or not Config.ESPEnabled then
 		hideUnusedEspEntries(1)
 		return
 	end
 
-	ESPContainer.Visible = true
-	local maxEspDist = math.clamp(tonumber(Config.ESPMaxDistance) or 350, 150, 1500)
+	UI.ESPContainer.Visible = true
 	local vp = cam.ViewportSize
 	if vp.X <= 0 or vp.Y <= 0 then
 		hideUnusedEspEntries(1)
 		return
 	end
 
-	local candidates = {}
-	local seenModels = {}
-	if shouldTargetPlayers() or shouldTargetNpcs() then
-		rebuildPlayerCharacterSet()
-	end
+	local maxMeters = math.clamp(tonumber(Config.ESPMaxDistance) or 1500, 150, 1500)
+	local maxStuds = maxMeters * STUDS_PER_METER
+	local camPos = getCameraPosition(cam)
+	local okCam = isFiniteVector3(camPos)
+
+	espCandidatesBuf = {}
+	espSeenBuf = {}
 
 	if shouldTargetPlayers() then
-		for _, player in ipairs(Players:GetPlayers()) do
-			if isEnemyPlayer(player) then
-				local char = player.Character
-				local hum = char and char:FindFirstChildOfClass("Humanoid")
-				if char and hum and hum.Health > 0 and not seenModels[char] then
-					seenModels[char] = true
-					table.insert(candidates, { model = char, hum = hum })
+		for _, p in ipairs(Players:GetPlayers()) do
+			local char = p.Character
+			if p ~= LocalPlayer and char and char.Parent and not isLocalPlayerModel(char, myChar) and not espSeenBuf[char] then
+				if not Config.ESPTeamCheck or not isSameTeamPlayer(p) then
+					local hum = findAnyHumanoid(char)
+					if isModelAlive(char, hum, myChar) then
+						espSeenBuf[char] = true
+						table.insert(espCandidatesBuf, { model = char, hum = hum })
+					end
 				end
 			end
 		end
 	end
 
 	if shouldTargetNpcs() then
-		for _, entry in ipairs(CachedNpcEntries) do
-			local npcModel = entry.model
-			local hum = entry.hum
-			if npcModel and npcModel.Parent and not PlayerCharacterSet[npcModel] and npcModel ~= LocalPlayer.Character and hum and hum.Parent and hum.Health > 0 and not seenModels[npcModel] then
-				seenModels[npcModel] = true
-				table.insert(candidates, { model = npcModel, hum = hum })
-			end
-		end
-		for _, obj in ipairs(Workspace:GetChildren()) do
-			if obj:IsA("Model") and not PlayerCharacterSet[obj] and obj ~= LocalPlayer.Character and not seenModels[obj] then
-				local hum = obj:FindFirstChildOfClass("Humanoid")
-				if hum and hum.Health > 0 then
-					seenModels[obj] = true
-					table.insert(candidates, { model = obj, hum = hum })
+		for _, item in ipairs(CachedNpcEntries) do
+			local m = item.model
+			if m and m.Parent and not isLocalPlayerModel(m, myChar) and not PlayerCharacterSet[m] and not espSeenBuf[m] and isModelAlive(m, item.hum, myChar) then
+				if not Config.ESPTeamCheck or not isSameTeamModel(m, myChar) then
+					espSeenBuf[m] = true
+					table.insert(espCandidatesBuf, item)
 				end
 			end
 		end
 	end
 
 	local visualIndex = 0
-	for _, item in ipairs(candidates) do
-		local model = item.model
-		local hum = item.hum
-		local hrp = model:FindFirstChild("HumanoidRootPart")
-		local head = model:FindFirstChild("Head")
-		local anchor = (hrp and hrp:IsA("BasePart") and hrp) or (head and head:IsA("BasePart") and head) or nil
-
-		if anchor and isFiniteVector3(anchor.Position) then
-			local distStuds = (anchor.Position - originPos).Magnitude
-			local distMeters = math.floor(distStuds * 0.28 + 0.5)
-
-			if distStuds <= maxEspDist or distMeters <= maxEspDist then
-				local boxLeft, boxTop, boxW, boxH
-				local hasValidBox = false
-
-				if Config.ESPFixedSize then
-					local centerScreen, onScreen = cam:WorldToViewportPoint(anchor.Position)
-					local rx, ry, rz = centerScreen.X, centerScreen.Y, centerScreen.Z
-					if onScreen and isFiniteNumber(rx) and isFiniteNumber(ry) and isFiniteNumber(rz) and rz > 0 then
-						boxW = FIXED_ESP_BOX_WIDTH
-						boxH = FIXED_ESP_BOX_HEIGHT
-						boxLeft = math.floor(rx - boxW * 0.5)
-						boxTop = math.floor(ry - boxH * 0.5)
-						hasValidBox = true
-					end
-				else
-					local topWorld = (head and head:IsA("BasePart") and isFiniteVector3(head.Position))
-						and (head.Position + Vector3.new(0, head.Size.Y * 0.5 + 0.45, 0))
-						or (anchor.Position + Vector3.new(0, 2.8, 0))
-					local bottomWorld = anchor.Position - Vector3.new(0, 3.1, 0)
-
-					local topScreen = cam:WorldToViewportPoint(topWorld)
-					local botScreen = cam:WorldToViewportPoint(bottomWorld)
-
-					local topX, topY, topZ = topScreen.X, topScreen.Y, topScreen.Z
-					local botX, botY, botZ = botScreen.X, botScreen.Y, botScreen.Z
-
-					if isFiniteNumber(topX) and isFiniteNumber(topY) and isFiniteNumber(topZ)
-						and isFiniteNumber(botX) and isFiniteNumber(botY) and isFiniteNumber(botZ)
-						and (topZ > 0 or botZ > 0) then
-
-						if topZ < 0 then
-							topY = math.clamp(vp.Y - topY, 0, vp.Y)
-							topX = math.clamp(vp.X - topX, 0, vp.X)
-						end
-						if botZ < 0 then
-							botY = math.clamp(vp.Y - botY, 0, vp.Y)
-							botX = math.clamp(vp.X - botX, 0, vp.X)
-						end
-
-						local boxHeight = math.clamp(math.abs(botY - topY), 16, vp.Y * 0.9)
-						local boxWidth = math.clamp(boxHeight * 0.56, 12, vp.X * 0.6)
-						local centerX = (topX + botX) * 0.5
-						local minY = math.min(topY, botY)
-						boxLeft = math.floor(centerX - boxWidth * 0.5)
-						boxTop = math.floor(minY)
-						boxW = math.floor(boxWidth)
-						boxH = math.floor(boxHeight)
-						hasValidBox = true
-					end
+	for _, item in ipairs(espCandidatesBuf) do
+		if visualIndex >= MAX_ESP_VISIBLE then break end
+		local hrp, head, torso, anchor = getModelRigParts(item.model)
+		local anchorPos = safePartPos(anchor)
+		if anchorPos then
+			local distStuds = (anchorPos - originPos).Magnitude
+			if distStuds <= maxStuds then
+				local stanceText, stanceColor
+				if Config.ESPStance then
+					stanceText, stanceColor = getEnemyStanceLabel(item.model, item.hum, hrp, head, torso)
 				end
 
-				if hasValidBox then
+				local boxLeft, boxTop, boxW, boxH = getTightCharacterBox(item.model, item.hum, hrp, head, torso, anchor, cam, vp, stanceText)
+				if boxLeft then
 					visualIndex = visualIndex + 1
 					local entry = getOrCreateEspEntry(visualIndex)
 					if entry then
-						local isBlocked = false
-						if Config.ESPWallCheck then
-							local blockedFlag = checkWallOcclusion(model, anchor, anchor.Position, hum)
-							isBlocked = blockedFlag
-						end
-						local boxColor = isBlocked and COLOR_ESP_WALL_WHITE or COLOR_ESP_CLEAR_GREEN
-						local stanceText = getCharacterStanceText(model, hum, hrp, head)
-
-						if entry.box then
-							if Config.ESPBox then
-								entry.box.Position = UDim2.new(0, boxLeft, 0, boxTop)
-								entry.box.Size = UDim2.new(0, boxW, 0, boxH)
-								if entry.stroke then
-									entry.stroke.Color = boxColor
-								end
-								entry.box.Visible = true
-							else
-								entry.box.Visible = false
+						if Config.ESPBox then
+							entry.box.Position = UDim2.new(0, boxLeft, 0, boxTop)
+							entry.box.Size = UDim2.new(0, boxW, 0, boxH)
+							local isOccluded = Config.ESPWallCheck and okCam and isModelOccludedForESP(item.model, camPos, myChar)
+							local desiredCol = isOccluded and COLOR_ESP_OCCLUDED_WHITE or COLOR_ESP_CLEAR_GREEN
+							if entry.stroke.Color ~= desiredCol then
+								entry.stroke.Color = desiredCol
 							end
+							if not entry.box.Visible then entry.box.Visible = true end
+						elseif entry.box.Visible then
+							entry.box.Visible = false
 						end
 
-						if entry.stance then
-							if Config.ESPStanceLabel then
-								entry.stance.Text = stanceText
-								entry.stance.Position = UDim2.new(0, boxLeft - 14, 0, boxTop - 16)
-								entry.stance.Size = UDim2.new(0, boxW + 28, 0, 14)
-								entry.stance.Visible = true
-							else
-								entry.stance.Visible = false
+						if Config.ESPHealthBar then
+							local ratio = getHealthRatio(item.model, item.hum)
+							local barW = 4
+							local barLeft = boxLeft - barW - 3
+							entry.hpBg.Position = UDim2.new(0, barLeft, 0, boxTop)
+							entry.hpBg.Size = UDim2.new(0, barW, 0, boxH)
+							if math.abs(ratio - entry.lastHpRatio) > 0.01 then
+								entry.lastHpRatio = ratio
+								entry.hpFill.Size = UDim2.new(1, 0, ratio, 0)
+								entry.hpFill.Position = UDim2.new(0, 0, 1 - ratio, 0)
+								entry.hpFill.BackgroundColor3 = getHealthColor(ratio)
 							end
+							if not entry.hpBg.Visible then entry.hpBg.Visible = true end
+						elseif entry.hpBg.Visible then
+							entry.hpBg.Visible = false
 						end
 
-						if entry.hpBg and entry.hpFill then
-							if Config.ESPHealthBar then
-								local maxHp = math.max(1, tonumber(hum.MaxHealth) or 100)
-								local hpRatio = math.clamp((tonumber(hum.Health) or 0) / maxHp, 0, 1)
-								local barW = 4
-								local barLeft = boxLeft - barW - 3
-								entry.hpBg.Position = UDim2.new(0, barLeft, 0, boxTop)
-								entry.hpBg.Size = UDim2.new(0, barW, 0, boxH)
-								entry.hpFill.Size = UDim2.new(1, 0, hpRatio, 0)
-								entry.hpFill.Position = UDim2.new(0, 0, 1 - hpRatio, 0)
-								entry.hpFill.BackgroundColor3 = getHealthColor(hpRatio)
-								entry.hpBg.Visible = true
-							else
-								entry.hpBg.Visible = false
-							end
-						end
-
-						if entry.dist then
-							if Config.ESPDistance then
+						if Config.ESPDistance then
+							local distMeters = math.floor(distStuds / STUDS_PER_METER + 0.5)
+							if distMeters ~= entry.lastDistMeters then
+								entry.lastDistMeters = distMeters
 								entry.dist.Text = tostring(distMeters) .. "m"
-								entry.dist.Position = UDim2.new(0, boxLeft, 0, boxTop + boxH + 2)
-								entry.dist.Size = UDim2.new(0, boxW, 0, 14)
-								entry.dist.Visible = true
-							else
-								entry.dist.Visible = false
 							end
+							local distW = math.max(boxW, 34)
+							entry.dist.Position = UDim2.new(0, math.floor(boxLeft + boxW * 0.5 - distW * 0.5), 0, boxTop + boxH + 2)
+							entry.dist.Size = UDim2.new(0, distW, 0, 14)
+							if not entry.dist.Visible then entry.dist.Visible = true end
+						elseif entry.dist.Visible then
+							entry.dist.Visible = false
+						end
+
+						if Config.ESPStance then
+							if stanceText ~= entry.lastPoseText then
+								entry.lastPoseText = stanceText
+								entry.pose.Text = stanceText
+								entry.pose.TextColor3 = stanceColor
+							end
+							local labelW = math.max(boxW, 56)
+							entry.pose.Position = UDim2.new(0, math.floor(boxLeft + boxW * 0.5 - labelW * 0.5), 0, boxTop - 16)
+							entry.pose.Size = UDim2.new(0, labelW, 0, 14)
+							if not entry.pose.Visible then entry.pose.Visible = true end
+						elseif entry.pose.Visible then
+							entry.pose.Visible = false
 						end
 					end
 				end
@@ -1162,242 +1508,290 @@ local function updateESPVisuals(cam, originPos)
 	hideUnusedEspEntries(visualIndex + 1)
 end
 
-pcall(function()
-	ScreenGui = Instance.new("ScreenGui")
-	ScreenGui.Name = "SilentAimGeminiGUI"
-	ScreenGui.ResetOnSpawn = false
-	ScreenGui.IgnoreGuiInset = true
-	ScreenGui.DisplayOrder = 999999
-	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-	ESPContainer = Instance.new("Frame")
-	ESPContainer.Name = "ESPContainer"
-	ESPContainer.Size = UDim2.new(1, 0, 1, 0)
-	ESPContainer.Position = UDim2.new(0, 0, 0, 0)
-	ESPContainer.BackgroundTransparency = 1
-	ESPContainer.Visible = true
-	ESPContainer.Active = false
-	ESPContainer.ZIndex = 1
-	ESPContainer.Parent = ScreenGui
-
-	FOVFrame = Instance.new("Frame")
-	FOVFrame.Name = "CenterFOV"
-	FOVFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-	FOVFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-	FOVFrame.Size = UDim2.new(0, Config.FOVRadius * 2, 0, Config.FOVRadius * 2)
-	FOVFrame.BackgroundTransparency = 1
-	FOVFrame.Visible = false
-	FOVFrame.Active = false
-	FOVFrame.ZIndex = 2
-	FOVFrame.Parent = ScreenGui
-
-	local fovCorner = Instance.new("UICorner")
-	fovCorner.CornerRadius = UDim.new(1, 0)
-	fovCorner.Parent = FOVFrame
-
-	local fovStroke = Instance.new("UIStroke")
-	fovStroke.Color = Color3.fromRGB(0, 255, 190)
-	fovStroke.Thickness = 1.6
-	fovStroke.Parent = FOVFrame
-
-	TriggerFOVFrame = Instance.new("Frame")
-	TriggerFOVFrame.Name = "TriggerBotFOV"
-	TriggerFOVFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-	TriggerFOVFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-	TriggerFOVFrame.Size = UDim2.new(0, Config.TriggerFOVRadius * 2, 0, Config.TriggerFOVRadius * 2)
-	TriggerFOVFrame.BackgroundTransparency = 1
-	TriggerFOVFrame.Visible = false
-	TriggerFOVFrame.Active = false
-	TriggerFOVFrame.ZIndex = 3
-	TriggerFOVFrame.Parent = ScreenGui
-
-	local trigFovCorner = Instance.new("UICorner")
-	trigFovCorner.CornerRadius = UDim.new(1, 0)
-	trigFovCorner.Parent = TriggerFOVFrame
-
-	local trigFovStroke = Instance.new("UIStroke")
-	trigFovStroke.Color = COLOR_TRIGGER_AMBER
-	trigFovStroke.Thickness = 1.4
-	trigFovStroke.Parent = TriggerFOVFrame
-
-	MainFrame = Instance.new("Frame")
-	MainFrame.Name = "MainFrame"
-	MainFrame.Size = UDim2.new(0, MENU_WIDTH, 0, MENU_OPEN_HEIGHT)
-	MainFrame.Position = UDim2.new(0.06, 0, 0.18, 0)
-	MainFrame.BackgroundColor3 = COLOR_BG_DARK
-	MainFrame.BorderSizePixel = 0
-	MainFrame.ClipsDescendants = true
-	MainFrame.ZIndex = 10
-	MainFrame.Parent = ScreenGui
-
-	local mainCorner = Instance.new("UICorner")
-	mainCorner.CornerRadius = UDim.new(0, 6)
-	mainCorner.Parent = MainFrame
-
-	mainStroke = Instance.new("UIStroke")
-	mainStroke.Color = Color3.fromRGB(255, 0, 0)
-	mainStroke.Thickness = 1.8
-	mainStroke.Parent = MainFrame
-
-	TopBar = Instance.new("Frame")
-	TopBar.Name = "TopBar"
-	TopBar.Size = UDim2.new(1, 0, 0, MENU_MIN_HEIGHT)
-	TopBar.BackgroundColor3 = COLOR_HEADER_DARK
-	TopBar.BorderSizePixel = 0
-	TopBar.ZIndex = 11
-	TopBar.Parent = MainFrame
-
-	local statusDot = Instance.new("Frame")
-	statusDot.Size = UDim2.new(0, 8, 0, 8)
-	statusDot.Position = UDim2.new(0, 10, 0.5, -4)
-	statusDot.BackgroundColor3 = COLOR_ACCENT_GREEN
-	statusDot.BorderSizePixel = 0
-	statusDot.ZIndex = 12
-	statusDot.Parent = TopBar
-
-	local dotCorner = Instance.new("UICorner")
-	dotCorner.CornerRadius = UDim.new(1, 0)
-	dotCorner.Parent = statusDot
-
-	local Title = Instance.new("TextLabel")
-	Title.Size = UDim2.new(1, -66, 1, 0)
-	Title.Position = UDim2.new(0, 24, 0, 0)
-	Title.BackgroundTransparency = 1
-	Title.Text = "Silent Aim Gemini [Anti-Ban]"
-	Title.TextColor3 = Color3.fromRGB(235, 238, 242)
-	Title.Font = Enum.Font.GothamBold
-	Title.TextSize = 12
-	Title.TextXAlignment = Enum.TextXAlignment.Left
-	Title.ZIndex = 12
-	Title.Parent = TopBar
-
-	HButton = Instance.new("TextButton")
-	HButton.Name = "MinimizedHButton"
-	HButton.Size = UDim2.new(1, 0, 1, 0)
-	HButton.Position = UDim2.new(0, 0, 0, 0)
-	HButton.BackgroundColor3 = Color3.fromRGB(18, 20, 26)
-	HButton.Text = "H"
-	HButton.TextColor3 = COLOR_H_ORANGE_TEXT
-	HButton.Font = Enum.Font.GothamBlack
-	HButton.TextSize = 20
-	HButton.Visible = false
-	HButton.ZIndex = 12
-	HButton.Parent = MainFrame
-
-	local hCorner = Instance.new("UICorner")
-	hCorner.CornerRadius = UDim.new(0, 8)
-	hCorner.Parent = HButton
-
-	HButtonStroke = Instance.new("UIStroke")
-	HButtonStroke.Color = COLOR_H_BLACK_BORDER
-	HButtonStroke.Thickness = 2.4
-	HButtonStroke.Parent = HButton
-
+-- ============================================================================
+-- 8. DỰNG NÚT H ĐỘC LẬP & CỬA SỔ CHỨC NĂNG KÉO THẢ RIÊNG BIỆT
+-- ============================================================================
+local function attachDragHandle(handleGui, targetFrame, onClickCallback)
+	local activeInput = nil
 	local dragging = false
-	local movedWhileDrag = false
-	local dragStart, startPos
+	local moved = false
+	local dragStart = nil
+	local originPos = nil
 
-	local function beginDrag(input)
-		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+	handleGui.InputBegan:Connect(function(input)
+		if activeInput == nil and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+			activeInput = input
 			dragging = true
-			movedWhileDrag = false
+			moved = false
 			dragStart = input.Position
-			startPos = MainFrame.Position
+			originPos = targetFrame.Position
 		end
-	end
-
-	TopBar.InputBegan:Connect(beginDrag)
-	HButton.InputBegan:Connect(beginDrag)
+	end)
 
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		if activeInput ~= nil and input == activeInput and dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType.MouseMovement) then
 			local delta = input.Position - dragStart
-			if delta.Magnitude > 5 then movedWhileDrag = true end
-			MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			if delta.Magnitude > 5 then
+				moved = true
+			end
+			if moved then
+				targetFrame.Position = UDim2.new(
+					originPos.X.Scale,
+					originPos.X.Offset + delta.X,
+					originPos.Y.Scale,
+					originPos.Y.Offset + delta.Y
+				)
+			end
 		end
 	end)
 
 	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if activeInput ~= nil and input == activeInput then
+			local wasMoved = moved
+			activeInput = nil
 			dragging = false
+			moved = false
+			if not wasMoved and type(onClickCallback) == "function" then
+				onClickCallback()
+			end
 		end
 	end)
+end
 
-	MinBtn = Instance.new("TextButton")
-	MinBtn.Size = UDim2.new(0, 24, 0, 24)
-	MinBtn.Position = UDim2.new(1, -28, 0, 4)
-	MinBtn.BackgroundColor3 = COLOR_ITEM_DARK
-	MinBtn.Text = "-"
-	MinBtn.TextColor3 = Color3.fromRGB(235, 238, 242)
-	MinBtn.Font = Enum.Font.GothamBold
-	MinBtn.TextSize = 14
-	MinBtn.ZIndex = 12
-	MinBtn.Parent = TopBar
+local function createDetachedGuiBase()
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "SilentAimGeminiGUI"
+	gui.AutoLocalize = false
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 2147483647
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	local minCorner = Instance.new("UICorner")
-	minCorner.CornerRadius = UDim.new(0, 4)
-	minCorner.Parent = MinBtn
+	local espCont = Instance.new("Frame")
+	espCont.Name = "ESPContainer"
+	espCont.Size = UDim2.new(1, 0, 1, 0)
+	espCont.Position = UDim2.new(0, 0, 0, 0)
+	espCont.BackgroundTransparency = 1
+	espCont.Visible = true
+	espCont.Active = false
+	espCont.ZIndex = 1
+	espCont.Parent = gui
 
-	TabBar = Instance.new("Frame")
-	TabBar.Name = "TabBar"
-	TabBar.Size = UDim2.new(1, 0, 0, 28)
-	TabBar.Position = UDim2.new(0, 0, 0, MENU_MIN_HEIGHT)
-	TabBar.BackgroundColor3 = COLOR_HEADER_DARK
-	TabBar.BorderSizePixel = 0
-	TabBar.ZIndex = 11
-	TabBar.Parent = MainFrame
+	local fov = Instance.new("Frame")
+	fov.Name = "CenterFOV"
+	fov.AnchorPoint = Vector2.new(0.5, 0.5)
+	fov.Position = UDim2.new(0.5, 0, 0.5, 0)
+	fov.Size = UDim2.new(0, Config.FOVRadius * 2, 0, Config.FOVRadius * 2)
+	fov.BackgroundTransparency = 1
+	fov.Visible = false
+	fov.Active = false
+	fov.ZIndex = 2
+	fov.Parent = gui
+	Instance.new("UICorner", fov).CornerRadius = UDim.new(1, 0)
+	local fovStroke = Instance.new("UIStroke", fov)
+	fovStroke.Color = Color3.fromRGB(0, 255, 190)
+	fovStroke.Thickness = 1.6
 
-	local tabLayout = Instance.new("UIListLayout")
+	local cross = Instance.new("Frame")
+	cross.Name = "CenterCrosshair"
+	cross.Size = UDim2.new(1, 0, 1, 0)
+	cross.Position = UDim2.new(0, 0, 0, 0)
+	cross.BackgroundTransparency = 1
+	cross.Visible = Config.CrosshairEnabled == true
+	cross.Active = false
+	cross.ZIndex = 3
+	cross.Parent = gui
+
+	UI.CrosshairBars = {}
+	for i = 1, 4 do
+		local bar = Instance.new("Frame")
+		bar.BorderSizePixel = 0
+		bar.BackgroundColor3 = getCrosshairColorValue(0)
+		bar.Active = false
+		bar.ZIndex = 3
+		bar.Parent = cross
+		UI.CrosshairBars[i] = bar
+	end
+
+	local hubFrame = Instance.new("Frame")
+	hubFrame.Name = "HubFrame"
+	hubFrame.AnchorPoint = Vector2.new(0, 0.5)
+	hubFrame.Size = UDim2.new(0, H_BUTTON_SIZE, 0, H_BUTTON_SIZE)
+	hubFrame.Position = UDim2.new(0.04, 0, 0.5, 0)
+	hubFrame.BackgroundTransparency = 1
+	hubFrame.Visible = true
+	hubFrame.ZIndex = 15
+	hubFrame.Parent = gui
+
+	local hBtn = Instance.new("TextButton")
+	hBtn.Name = "HubToggleButton"
+	hBtn.AutoLocalize = false
+	hBtn.Size = UDim2.new(1, 0, 1, 0)
+	hBtn.BackgroundColor3 = COLOR_H_BLACK_BG
+	hBtn.Text = ""
+	hBtn.AutoButtonColor = false
+	hBtn.ZIndex = 16
+	hBtn.Parent = hubFrame
+	Instance.new("UICorner", hBtn).CornerRadius = UDim.new(0, 8)
+	local hStroke = Instance.new("UIStroke", hBtn)
+	hStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	hStroke.Color = COLOR_H_BLACK_BORDER
+	hStroke.Thickness = 2.4
+
+	local hBaseLbl = Instance.new("TextLabel")
+	hBaseLbl.Name = "HubBaseLetter"
+	hBaseLbl.AutoLocalize = false
+	hBaseLbl.Size = UDim2.new(1, 0, 1, 0)
+	hBaseLbl.Position = UDim2.new(0, 0, 0, 0)
+	hBaseLbl.BackgroundTransparency = 1
+	hBaseLbl.Text = "H"
+	hBaseLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	hBaseLbl.Font = Enum.Font.FredokaOne
+	hBaseLbl.TextSize = 23
+	hBaseLbl.TextScaled = false
+	hBaseLbl.ZIndex = 17
+	hBaseLbl.Parent = hBtn
+
+	local hGrad = Instance.new("UIGradient", hBaseLbl)
+	hGrad.Color = ANIUM_TITANIUM_SEQUENCE
+	hGrad.Rotation = -45
+	hGrad.Enabled = false
+
+	local panelFrame = Instance.new("Frame")
+	panelFrame.Name = "FunctionPanelFrame"
+	panelFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	panelFrame.Size = UDim2.new(0, PANEL_WIDTH, 0, PANEL_HEIGHT)
+	panelFrame.Position = UDim2.new(0.56, 0, 0.5, 0)
+	panelFrame.BackgroundColor3 = COLOR_BG_DARK
+	panelFrame.BorderSizePixel = 0
+	panelFrame.ClipsDescendants = true
+	panelFrame.Visible = true
+	panelFrame.ZIndex = 10
+	panelFrame.Parent = gui
+	Instance.new("UICorner", panelFrame).CornerRadius = UDim.new(0, 0)
+	local pStroke = Instance.new("UIStroke", panelFrame)
+	pStroke.Color = Color3.fromRGB(255, 255, 255)
+	pStroke.Thickness = 1.8
+
+	local pStrokeGrad = Instance.new("UIGradient", pStroke)
+	pStrokeGrad.Color = PANEL_RAINBOW_BORDER_SEQUENCE
+	pStrokeGrad.Rotation = 0
+
+	local topBar = Instance.new("Frame")
+	topBar.Name = "PanelTopBar"
+	topBar.Size = UDim2.new(1, 0, 0, TOPBAR_HEIGHT)
+	topBar.BackgroundColor3 = COLOR_HEADER_DARK
+	topBar.BorderSizePixel = 0
+	topBar.ZIndex = 11
+	topBar.Parent = panelFrame
+
+	local title = Instance.new("TextLabel")
+	title.AutoLocalize = false
+	title.Size = UDim2.new(1, -46, 1, 0)
+	title.Position = UDim2.new(0, 12, 0, 0)
+	title.BackgroundTransparency = 1
+	title.Text = "Silent Aim Gemini [Kéo thả]"
+	title.TextColor3 = COLOR_PANEL_TITLE_WHITE
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 13
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.ZIndex = 12
+	title.Parent = topBar
+
+	UI.PanelTitleLabel = title
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Name = "ClosePanelButton"
+	closeBtn.AutoLocalize = false
+	closeBtn.Size = UDim2.new(0, 24, 0, 24)
+	closeBtn.Position = UDim2.new(1, -28, 0, 5)
+	closeBtn.BackgroundColor3 = COLOR_ITEM_DARK
+	closeBtn.Text = "X"
+	closeBtn.TextColor3 = Color3.fromRGB(235, 238, 242)
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 12
+	closeBtn.ZIndex = 12
+	closeBtn.Parent = topBar
+	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+
+	local tabsBar = Instance.new("ScrollingFrame")
+	tabsBar.Name = "TabBar"
+	tabsBar.Size = UDim2.new(1, 0, 0, 28)
+	tabsBar.Position = UDim2.new(0, 0, 0, TOPBAR_HEIGHT)
+	tabsBar.BackgroundColor3 = COLOR_HEADER_DARK
+	tabsBar.BorderSizePixel = 0
+	tabsBar.ScrollBarThickness = 3
+	tabsBar.ScrollBarImageColor3 = sampleTitaniumColor(0.2)
+	tabsBar.ScrollingDirection = Enum.ScrollingDirection.XY
+	tabsBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+	tabsBar.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+	tabsBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+	tabsBar.ZIndex = 11
+	tabsBar.Parent = panelFrame
+
+	local tabLayout = Instance.new("UIListLayout", tabsBar)
 	tabLayout.FillDirection = Enum.FillDirection.Horizontal
 	tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	tabLayout.Padding = UDim.new(0, 2)
-	tabLayout.Parent = TabBar
+	tabLayout.Padding = UDim.new(0, 4)
 
-	local tabPad = Instance.new("UIPadding")
+	local tabPad = Instance.new("UIPadding", tabsBar)
 	tabPad.PaddingLeft = UDim.new(0, 4)
 	tabPad.PaddingRight = UDim.new(0, 4)
 	tabPad.PaddingTop = UDim.new(0, 2)
-	tabPad.PaddingBottom = UDim.new(0, 2)
-	tabPad.Parent = TabBar
+	tabPad.PaddingBottom = UDim.new(0, 3)
 
-	local function createTabPage(tabName)
+	UI.ScreenGui = gui
+	UI.ESPContainer = espCont
+	UI.FOVFrame = fov
+	UI.CrosshairFrame = cross
+	UI.HubFrame = hubFrame
+	UI.HButton = hBtn
+	UI.HButtonStroke = hStroke
+	UI.HBaseLabel = hBaseLbl
+	UI.HGradient = hGrad
+	UI.PanelFrame = panelFrame
+	UI.PanelTopBar = topBar
+	UI.PanelStroke = pStroke
+	UI.PanelStrokeGradient = pStrokeGrad
+	UI.TabBar = tabsBar
+	UI.PageFrames = {}
+	UI.TabButtons = {}
+	UI.Buttons = {}
+
+	local tabWidthPx = 104
+	for idx, tabName in ipairs(TABS) do
 		local page = Instance.new("ScrollingFrame")
 		page.Name = "Page_" .. tabName
-		page.Size = UDim2.new(1, -12, 1, -(MENU_MIN_HEIGHT + 34))
-		page.Position = UDim2.new(0, 6, 0, MENU_MIN_HEIGHT + 30)
+		page.Size = UDim2.new(1, -10, 1, -(TOPBAR_HEIGHT + 34))
+		page.Position = UDim2.new(0, 5, 0, TOPBAR_HEIGHT + 30)
 		page.BackgroundTransparency = 1
 		page.BorderSizePixel = 0
 		page.ScrollBarThickness = 4
-		page.ScrollBarImageColor3 = COLOR_ACCENT_GREEN
+		page.ScrollBarImageColor3 = sampleTitaniumColor(idx * 0.15)
 		page.ScrollingDirection = Enum.ScrollingDirection.Y
 		page.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
 		page.CanvasSize = UDim2.new(0, 0, 0, 0)
 		page.Visible = false
 		page.ZIndex = 11
-		page.Parent = MainFrame
+		page.Parent = panelFrame
 
-		local list = Instance.new("UIListLayout")
+		local list = Instance.new("UIListLayout", page)
 		list.Padding = UDim.new(0, 6)
 		list.SortOrder = Enum.SortOrder.LayoutOrder
-		list.Parent = page
 
-		local pad = Instance.new("UIPadding")
-		pad.PaddingRight = UDim.new(0, 4)
+		local pad = Instance.new("UIPadding", page)
+		pad.PaddingLeft = UDim.new(0, 2)
+		pad.PaddingRight = UDim.new(0, 6)
+		pad.PaddingTop = UDim.new(0, 2)
 		pad.PaddingBottom = UDim.new(0, 6)
-		pad.Parent = page
 
 		list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-			page.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 8)
+			page.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 10)
 		end)
 
-		PageFrames[tabName] = page
-		return page
-	end
-
-	local tabWidthScale = 1 / #TABS
-	for idx, tabName in ipairs(TABS) do
 		local tBtn = Instance.new("TextButton")
-		tBtn.Size = UDim2.new(tabWidthScale, -2, 1, 0)
+		tBtn.AutoLocalize = false
+		tBtn.Size = UDim2.new(0, tabWidthPx, 1, -2)
 		tBtn.BackgroundColor3 = COLOR_HEADER_DARK
 		tBtn.Text = tabName
 		tBtn.TextColor3 = Color3.fromRGB(165, 170, 180)
@@ -1405,159 +1799,144 @@ pcall(function()
 		tBtn.TextSize = 11
 		tBtn.LayoutOrder = idx
 		tBtn.ZIndex = 12
-		tBtn.Parent = TabBar
+		tBtn.Parent = tabsBar
+		Instance.new("UICorner", tBtn).CornerRadius = UDim.new(0, 4)
 
-		local tCorner = Instance.new("UICorner")
-		tCorner.CornerRadius = UDim.new(0, 4)
-		tCorner.Parent = tBtn
-
-		TabButtons[tabName] = tBtn
-		createTabPage(tabName)
-		tBtn.MouseButton1Click:Connect(function() switchTab(tabName) end)
+		UI.PageFrames[tabName] = page
+		UI.TabButtons[tabName] = tBtn
 	end
 
-	local function createButton(parent, text, order)
-		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, 0, 0, 30)
-		btn.BackgroundColor3 = COLOR_ITEM_DARK
-		btn.Text = text
-		btn.TextColor3 = Color3.fromRGB(235, 238, 242)
-		btn.Font = Enum.Font.GothamSemibold
-		btn.TextSize = 12
-		btn.LayoutOrder = order
-		btn.ZIndex = 12
-		btn.Parent = parent
+	return closeBtn
+end
 
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 5)
-		corner.Parent = btn
+local function styleCardFrame(frame, cornerRadius, strokeColor, bgColor)
+	frame.BackgroundColor3 = bgColor or COLOR_ITEM_DARK
+	frame.BorderSizePixel = 0
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, cornerRadius or 6)
+	local stroke = Instance.new("UIStroke", frame)
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Color = strokeColor or Color3.fromRGB(62, 66, 76)
+	stroke.Thickness = 1.1
+	return stroke
+end
 
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromRGB(55, 58, 65)
-		stroke.Thickness = 1
-		stroke.Parent = btn
-		return btn
-	end
+local function createActionButton(parent, key, initialText, order)
+	local btn = Instance.new("TextButton")
+	btn.AutoLocalize = false
+	btn.Size = UDim2.new(1, 0, 0, 30)
+	btn.Text = initialText
+	btn.TextColor3 = Color3.fromRGB(235, 238, 242)
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 12
+	btn.LayoutOrder = order
+	btn.ZIndex = 12
+	btn.Parent = parent
+	styleCardFrame(btn, 6, Color3.fromRGB(62, 66, 76), COLOR_ITEM_DARK)
+	UI.Buttons[key] = btn
+	return btn
+end
 
-	local function createStepper(parent, labelText, minusText, plusText, textColor, order)
-		local frame = Instance.new("Frame")
-		frame.Size = UDim2.new(1, 0, 0, 30)
-		frame.BackgroundColor3 = COLOR_ITEM_DARK
-		frame.LayoutOrder = order
-		frame.ZIndex = 12
-		frame.Parent = parent
+local function createStepperRow(parent, labelText, minusText, plusText, textColor, order)
+	local frame = Instance.new("Frame")
+	frame.Size = UDim2.new(1, 0, 0, 30)
+	frame.LayoutOrder = order
+	frame.ZIndex = 12
+	frame.Parent = parent
+	styleCardFrame(frame, 6, Color3.fromRGB(62, 66, 76), COLOR_ITEM_DARK)
 
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 5)
-		corner.Parent = frame
+	local minusBtn = Instance.new("TextButton")
+	minusBtn.AutoLocalize = false
+	minusBtn.Size = UDim2.new(0, 40, 1, -4)
+	minusBtn.Position = UDim2.new(0, 2, 0, 2)
+	minusBtn.BackgroundColor3 = Color3.fromRGB(48, 51, 58)
+	minusBtn.Text = minusText
+	minusBtn.TextColor3 = Color3.fromRGB(240, 242, 245)
+	minusBtn.Font = Enum.Font.GothamBold
+	minusBtn.TextSize = 11
+	minusBtn.ZIndex = 13
+	minusBtn.Parent = frame
+	Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 4)
 
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromRGB(55, 58, 65)
-		stroke.Thickness = 1
-		stroke.Parent = frame
+	local lbl = Instance.new("TextLabel")
+	lbl.AutoLocalize = false
+	lbl.Size = UDim2.new(1, -84, 1, 0)
+	lbl.Position = UDim2.new(0, 42, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = textColor or Color3.fromRGB(235, 238, 242)
+	lbl.Font = Enum.Font.GothamSemibold
+	lbl.TextSize = 12
+	lbl.ZIndex = 13
+	lbl.Parent = frame
 
-		local minusBtn = Instance.new("TextButton")
-		minusBtn.Size = UDim2.new(0, 40, 1, 0)
-		minusBtn.BackgroundColor3 = Color3.fromRGB(48, 51, 58)
-		minusBtn.Text = minusText
-		minusBtn.TextColor3 = Color3.fromRGB(240, 242, 245)
-		minusBtn.Font = Enum.Font.GothamBold
-		minusBtn.TextSize = 11
-		minusBtn.ZIndex = 13
-		minusBtn.Parent = frame
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.AutoLocalize = false
+	plusBtn.Size = UDim2.new(0, 40, 1, -4)
+	plusBtn.Position = UDim2.new(1, -42, 0, 2)
+	plusBtn.BackgroundColor3 = Color3.fromRGB(48, 51, 58)
+	plusBtn.Text = plusText
+	plusBtn.TextColor3 = Color3.fromRGB(240, 242, 245)
+	plusBtn.Font = Enum.Font.GothamBold
+	plusBtn.TextSize = 11
+	plusBtn.ZIndex = 13
+	plusBtn.Parent = frame
+	Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 4)
 
-		local mCorner = Instance.new("UICorner")
-		mCorner.CornerRadius = UDim.new(0, 5)
-		mCorner.Parent = minusBtn
+	return lbl, minusBtn, plusBtn
+end
 
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(1, -80, 1, 0)
-		lbl.Position = UDim2.new(0, 40, 0, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Text = labelText
-		lbl.TextColor3 = textColor or Color3.fromRGB(235, 238, 242)
-		lbl.Font = Enum.Font.GothamSemibold
-		lbl.TextSize = 12
-		lbl.ZIndex = 13
-		lbl.Parent = frame
+local function populatePanelControls()
+	local silentPage = UI.PageFrames["Silent Aim"]
+	local espPage = UI.PageFrames["ESP"]
+	local settingsPage = UI.PageFrames["Settings"]
 
-		local plusBtn = Instance.new("TextButton")
-		plusBtn.Size = UDim2.new(0, 40, 1, 0)
-		plusBtn.Position = UDim2.new(1, -40, 0, 0)
-		plusBtn.BackgroundColor3 = Color3.fromRGB(48, 51, 58)
-		plusBtn.Text = plusText
-		plusBtn.TextColor3 = Color3.fromRGB(240, 242, 245)
-		plusBtn.Font = Enum.Font.GothamBold
-		plusBtn.TextSize = 11
-		plusBtn.ZIndex = 13
-		plusBtn.Parent = frame
+	createActionButton(silentPage, "SilentAim", "Silent Aim: TẮT", 1)
+	createActionButton(silentPage, "Prediction", getButtonTextForKey("Prediction"), 2)
+	createActionButton(silentPage, "PredictionScale", getButtonTextForKey("PredictionScale"), 3)
+	createActionButton(silentPage, "TargetPart", getButtonTextForKey("TargetPart"), 4)
+	createActionButton(silentPage, "HeadshotChance", getButtonTextForKey("HeadshotChance"), 5)
+	createActionButton(silentPage, "AimMode", getButtonTextForKey("AimMode"), 6)
+	createActionButton(silentPage, "WallCheck", getButtonTextForKey("WallCheck"), 7)
+	createActionButton(silentPage, "ToggleFOV", getButtonTextForKey("ToggleFOV"), 8)
+	local fovMinus, fovPlus
+	UI.FOVLabel, fovMinus, fovPlus = createStepperRow(silentPage, "FOV Silent: " .. tostring(Config.FOVRadius), "-15", "+15", Color3.fromRGB(160, 240, 220), 9)
+	createActionButton(silentPage, "Crosshair", getButtonTextForKey("Crosshair"), 10)
+	createActionButton(silentPage, "CrosshairColor", getButtonTextForKey("CrosshairColor"), 11)
+	local crossMinus, crossPlus
+	UI.CrosshairSizeLabel, crossMinus, crossPlus = createStepperRow(silentPage, "Cỡ tâm ảo: " .. tostring(Config.CrosshairSize), "-2", "+2", Color3.fromRGB(255, 195, 195), 12)
+	createActionButton(silentPage, "FullWeapons", getButtonTextForKey("FullWeapons"), 13)
+	createActionButton(silentPage, "BulletTeleport", getButtonTextForKey("BulletTeleport"), 14)
+	createActionButton(silentPage, "BulletTpDist", getButtonTextForKey("BulletTpDist"), 15)
+	createActionButton(silentPage, "HookRemotes", getButtonTextForKey("HookRemotes"), 16)
+	createActionButton(silentPage, "FixDame", getButtonTextForKey("FixDame"), 17)
+	createActionButton(silentPage, "ScopeFix", getButtonTextForKey("ScopeFix"), 18)
 
-		local pCorner = Instance.new("UICorner")
-		pCorner.CornerRadius = UDim.new(0, 5)
-		pCorner.Parent = plusBtn
-		return lbl, minusBtn, plusBtn
-	end
+	createActionButton(espPage, "ESPEnabled", getButtonTextForKey("ESPEnabled"), 1)
+	createActionButton(espPage, "ESPTeamCheck", getButtonTextForKey("ESPTeamCheck"), 2)
+	createActionButton(espPage, "ESPWallCheck", getButtonTextForKey("ESPWallCheck"), 3)
+	createActionButton(espPage, "ESPStance", getButtonTextForKey("ESPStance"), 4)
+	createActionButton(espPage, "ESPBox", getButtonTextForKey("ESPBox"), 5)
+	createActionButton(espPage, "ESPHealth", getButtonTextForKey("ESPHealth"), 6)
+	createActionButton(espPage, "ESPDist", getButtonTextForKey("ESPDist"), 7)
+	local espDistMinus, espDistPlus
+	UI.ESPDistLabel, espDistMinus, espDistPlus = createStepperRow(espPage, "Khoảng cách ESP: " .. tostring(Config.ESPMaxDistance) .. "m", "-150", "+150", Color3.fromRGB(140, 245, 175), 8)
 
-	-- TAB 1: SILENT AIM
-	local silentPage = PageFrames["Silent Aim"]
-	ToggleSilentBtn = createButton(silentPage, "Silent Aim: TẮT", 1)
-	AimModeBtn = createButton(silentPage, getAimModeText(), 2)
-	TargetPartBtn = createButton(silentPage, getTargetPartText(), 3)
-	HeadshotChanceBtn = createButton(silentPage, getHeadshotChanceText(), 4)
-	MaxDistBtn = createButton(silentPage, getMaxDistText(), 5)
-	AutoSmartBtn = createButton(silentPage, getAutoSmartText(), 6)
-	StraightBulletBtn = createButton(silentPage, getStraightBulletText(), 7)
-	NoRecoilBtn = createButton(silentPage, getNoRecoilText(), 8)
-	WallCheckBtn = createButton(silentPage, "WallCheck Silent: TẮT", 9)
-	TeamCheckBtn = createButton(silentPage, "Kiểm tra đồng đội: TẮT", 10)
-	ToggleFOVBtn = createButton(silentPage, "FOV Silent: ẨN", 11)
-	local FOVMinus, FOVPlus
-	FOVLabel, FOVMinus, FOVPlus = createStepper(silentPage, "FOV Silent: " .. tostring(Config.FOVRadius), "-15", "+15", Color3.fromRGB(160, 240, 220), 12)
-	TriggerBotBtn = createButton(silentPage, getTriggerBotText(), 13)
-	TriggerWallBtn = createButton(silentPage, getTriggerWallText(), 14)
-	ToggleTriggerFOVBtn = createButton(silentPage, getToggleTriggerFOVText(), 15)
-	local TrigFOVMinus, TrigFOVPlus
-	TriggerFOVLabel, TrigFOVMinus, TrigFOVPlus = createStepper(silentPage, "FOV Tự bắn: " .. tostring(Config.TriggerFOVRadius), "-1", "+1", Color3.fromRGB(255, 205, 90), 16)
-
-	-- TAB 2: ESP
-	local espPage = PageFrames["ESP"]
-	ESPEnabledBtn = createButton(espPage, getESPEnabledText(), 1)
-	ESPBoxBtn = createButton(espPage, getESPBoxText(), 2)
-	ESPFixedSizeBtn = createButton(espPage, getESPFixedSizeText(), 3)
-	ESPStanceBtn = createButton(espPage, getESPStanceText(), 4)
-	ESPHealthBtn = createButton(espPage, getESPHealthText(), 5)
-	ESPDistBtn = createButton(espPage, getESPDistText(), 6)
-	ESPWallBtn = createButton(espPage, getESPWallText(), 7)
-	local ESPDistMinus, ESPDistPlus
-	ESPDistLabel, ESPDistMinus, ESPDistPlus = createStepper(espPage, getESPDistRangeText(), "-150", "+150", Color3.fromRGB(140, 245, 175), 8)
-
-	-- TAB 3: SETTINGS
-	local settingsPage = PageFrames["Settings"]
-	AntiKickBtn = createButton(settingsPage, getAntiKickText(), 1)
-	SafeAngleBtn = createButton(settingsPage, getSafeAngleText(), 2)
-	AutoSeatBtn = createButton(settingsPage, getAutoSeatText(), 3)
-	SevenFingerBtn = createButton(settingsPage, getSevenFingerText(), 4)
-	FarRenderBtn = createButton(settingsPage, getFarRenderText(), 5)
+	createActionButton(settingsPage, "AntiKick", getButtonTextForKey("AntiKick"), 1)
+	createActionButton(settingsPage, "SafeAngle", getButtonTextForKey("SafeAngle"), 2)
+	createActionButton(settingsPage, "AutoSeat", getButtonTextForKey("AutoSeat"), 3)
+	createActionButton(settingsPage, "SevenFinger", getButtonTextForKey("SevenFinger"), 4)
 
 	local saveNameRow = Instance.new("Frame")
 	saveNameRow.Size = UDim2.new(1, 0, 0, 30)
-	saveNameRow.BackgroundColor3 = COLOR_ITEM_DARK
-	saveNameRow.LayoutOrder = 6
+	saveNameRow.LayoutOrder = 5
 	saveNameRow.ZIndex = 12
 	saveNameRow.Parent = settingsPage
-
-	local snCorner = Instance.new("UICorner")
-	snCorner.CornerRadius = UDim.new(0, 5)
-	snCorner.Parent = saveNameRow
-
-	local snStroke = Instance.new("UIStroke")
-	snStroke.Color = Color3.fromRGB(55, 58, 65)
-	snStroke.Thickness = 1
-	snStroke.Parent = saveNameRow
+	styleCardFrame(saveNameRow, 6, Color3.fromRGB(62, 66, 76), COLOR_ITEM_DARK)
 
 	local snPrefix = Instance.new("TextLabel")
+	snPrefix.AutoLocalize = false
 	snPrefix.Size = UDim2.new(0, 74, 1, 0)
-	snPrefix.Position = UDim2.new(0, 8, 0, 0)
+	snPrefix.Position = UDim2.new(0, 10, 0, 0)
 	snPrefix.BackgroundTransparency = 1
 	snPrefix.Text = "Tên Save:"
 	snPrefix.TextColor3 = Color3.fromRGB(190, 195, 205)
@@ -1567,209 +1946,236 @@ pcall(function()
 	snPrefix.ZIndex = 13
 	snPrefix.Parent = saveNameRow
 
-	SaveNameBox = Instance.new("TextBox")
-	SaveNameBox.Size = UDim2.new(1, -88, 1, -6)
-	SaveNameBox.Position = UDim2.new(0, 82, 0, 3)
-	SaveNameBox.BackgroundColor3 = Color3.fromRGB(26, 28, 33)
-	SaveNameBox.Text = tostring(Config.SaveName or "Default")
-	SaveNameBox.PlaceholderText = "Nhập tên save..."
-	SaveNameBox.TextColor3 = Color3.fromRGB(245, 248, 255)
-	SaveNameBox.PlaceholderColor3 = Color3.fromRGB(125, 130, 140)
-	SaveNameBox.Font = Enum.Font.GothamSemibold
-	SaveNameBox.TextSize = 11
-	SaveNameBox.ClearTextOnFocus = false
-	SaveNameBox.ZIndex = 13
-	SaveNameBox.Parent = saveNameRow
+	local saveBox = Instance.new("TextBox")
+	saveBox.AutoLocalize = false
+	saveBox.Size = UDim2.new(1, -90, 1, -6)
+	saveBox.Position = UDim2.new(0, 84, 0, 3)
+	saveBox.Text = tostring(Config.SaveName or "Default")
+	saveBox.PlaceholderText = "Nhập tên save..."
+	saveBox.TextColor3 = Color3.fromRGB(245, 248, 255)
+	saveBox.PlaceholderColor3 = Color3.fromRGB(125, 130, 140)
+	saveBox.Font = Enum.Font.GothamSemibold
+	saveBox.TextSize = 11
+	saveBox.ClearTextOnFocus = false
+	saveBox.ZIndex = 13
+	saveBox.Parent = saveNameRow
+	styleCardFrame(saveBox, 4, Color3.fromRGB(78, 84, 98), Color3.fromRGB(26, 28, 33))
+	UI.SaveNameBox = saveBox
 
-	local boxCorner = Instance.new("UICorner")
-	boxCorner.CornerRadius = UDim.new(0, 4)
-	boxCorner.Parent = SaveNameBox
+	createActionButton(settingsPage, "SaveConfig", "Lưu Save theo tên", 6)
+	createActionButton(settingsPage, "AutoLoad", getButtonTextForKey("AutoLoad"), 7)
+	createActionButton(settingsPage, "DeleteSave", "Xóa Save theo tên", 8)
+	createActionButton(settingsPage, "ResetConfig", "Reset về ban đầu", 9)
+	createActionButton(settingsPage, "DebugLog", getButtonTextForKey("DebugLog"), 10)
 
-	SaveBtn = createButton(settingsPage, "Lưu Save theo tên", 7)
-	AutoLoadToggleBtn = createButton(settingsPage, getAutoLoadText(), 8)
-	DeleteSaveBtn = createButton(settingsPage, "Xóa Save theo tên", 9)
-	ResetBtn = createButton(settingsPage, "Reset về ban đầu", 10)
-	DebugLogBtn = createButton(settingsPage, "Debug Log: TẮT", 11)
+	local statusRow = Instance.new("Frame")
+	statusRow.Size = UDim2.new(1, 0, 0, 24)
+	statusRow.LayoutOrder = 11
+	statusRow.ZIndex = 12
+	statusRow.Parent = settingsPage
+	styleCardFrame(statusRow, 5, Color3.fromRGB(52, 56, 65), Color3.fromRGB(30, 32, 36))
 
-	SaveStatusLabel = Instance.new("TextLabel")
-	SaveStatusLabel.Size = UDim2.new(1, 0, 0, 20)
-	SaveStatusLabel.BackgroundTransparency = 1
-	SaveStatusLabel.Text = "Sẵn sàng"
-	SaveStatusLabel.TextColor3 = Color3.fromRGB(165, 170, 180)
-	SaveStatusLabel.Font = Enum.Font.Gotham
-	SaveStatusLabel.TextSize = 11
-	SaveStatusLabel.LayoutOrder = 12
-	SaveStatusLabel.ZIndex = 12
-	SaveStatusLabel.Parent = settingsPage
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.AutoLocalize = false
+	statusLbl.Size = UDim2.new(1, -12, 1, 0)
+	statusLbl.Position = UDim2.new(0, 6, 0, 0)
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.Text = "Sẵn sàng"
+	statusLbl.TextColor3 = Color3.fromRGB(165, 170, 180)
+	statusLbl.Font = Enum.Font.GothamSemibold
+	statusLbl.TextSize = 11
+	statusLbl.ZIndex = 13
+	statusLbl.Parent = statusRow
+	UI.SaveStatusLabel = statusLbl
 
-	MinBtn.MouseButton1Click:Connect(function()
-		isMinimized = true
-		applyMenuVisibilityAndMinimize()
+	return {
+		fovMinus = fovMinus,
+		fovPlus = fovPlus,
+		crossMinus = crossMinus,
+		crossPlus = crossPlus,
+		espDistMinus = espDistMinus,
+		espDistPlus = espDistPlus
+	}
+end
+
+local function wireDetachedEvents(closeBtn, steppers)
+	attachDragHandle(UI.HButton, UI.HubFrame, function()
+		isPanelOpen = not isPanelOpen
+		applyDetachedLayoutState()
 	end)
-	HButton.MouseButton1Click:Connect(function()
-		if movedWhileDrag then
-			movedWhileDrag = false
-			return
-		end
-		isMinimized = false
-		applyMenuVisibilityAndMinimize()
+
+	attachDragHandle(UI.PanelTopBar, UI.PanelFrame, nil)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		isPanelOpen = false
+		applyDetachedLayoutState()
 	end)
-	ToggleSilentBtn.MouseButton1Click:Connect(function()
+
+	for tabName, tBtn in pairs(UI.TabButtons) do
+		tBtn.MouseButton1Click:Connect(function() switchTab(tabName) end)
+	end
+
+	UI.Buttons["SilentAim"].MouseButton1Click:Connect(function()
 		userDesiredEnabled = not userDesiredEnabled
 		Config.Enabled = userDesiredEnabled and not pausedByVehicle
+		if not Config.Enabled then
+			ActiveTargetPart = nil
+			ActiveAimPos = nil
+			ActiveTeleportPos = nil
+		end
 		refreshSilentToggleButton()
 		updateFOVVisual()
 	end)
-	ToggleTriggerFOVBtn.MouseButton1Click:Connect(function()
-		Config.ShowTriggerFOV = not Config.ShowTriggerFOV
-		ToggleTriggerFOVBtn.Text = getToggleTriggerFOVText()
+	UI.Buttons["Prediction"].MouseButton1Click:Connect(function()
+		Config.PredictionEnabled = not Config.PredictionEnabled
+		syncAllUiTexts()
+	end)
+	UI.Buttons["PredictionScale"].MouseButton1Click:Connect(function()
+		Config.PredictionScale = cyclePreset(PREDICTION_SCALE_PRESETS, Config.PredictionScale, 1.0)
+		syncAllUiTexts()
+	end)
+	UI.Buttons["TargetPart"].MouseButton1Click:Connect(function()
+		Config.TargetPart = cyclePreset(TARGET_PART_MODES, Config.TargetPart, "Random")
+		syncAllUiTexts()
+	end)
+	UI.Buttons["HeadshotChance"].MouseButton1Click:Connect(function()
+		Config.HeadshotChance = cyclePreset(HEADSHOT_CHANCE_PRESETS, Config.HeadshotChance, 50)
+		syncAllUiTexts()
+	end)
+	UI.Buttons["AimMode"].MouseButton1Click:Connect(function()
+		Config.AimMode = cyclePreset(AIM_TARGET_MODES, Config.AimMode, "Player + NPC")
+		syncAllUiTexts()
+	end)
+	UI.Buttons["WallCheck"].MouseButton1Click:Connect(function()
+		Config.WallCheck = not Config.WallCheck
+		syncAllUiTexts()
+	end)
+	UI.Buttons["ToggleFOV"].MouseButton1Click:Connect(function()
+		Config.ShowFOV = not Config.ShowFOV
+		syncAllUiTexts()
+	end)
+	steppers.fovMinus.MouseButton1Click:Connect(function()
+		Config.FOVRadius = math.max(30, Config.FOVRadius - 15)
 		updateFOVVisual()
 	end)
-	ESPEnabledBtn.MouseButton1Click:Connect(function()
+	steppers.fovPlus.MouseButton1Click:Connect(function()
+		Config.FOVRadius = math.min(450, Config.FOVRadius + 15)
+		updateFOVVisual()
+	end)
+	UI.Buttons["Crosshair"].MouseButton1Click:Connect(function()
+		Config.CrosshairEnabled = not Config.CrosshairEnabled
+		syncAllUiTexts()
+	end)
+	UI.Buttons["CrosshairColor"].MouseButton1Click:Connect(function()
+		Config.CrosshairColor = cyclePreset(CROSSHAIR_COLOR_MODES, Config.CrosshairColor, "Đỏ")
+		syncAllUiTexts()
+	end)
+	steppers.crossMinus.MouseButton1Click:Connect(function()
+		Config.CrosshairSize = math.max(4, (tonumber(Config.CrosshairSize) or 14) - 2)
+		updateCrosshairVisual(elapsedClock)
+	end)
+	steppers.crossPlus.MouseButton1Click:Connect(function()
+		Config.CrosshairSize = math.min(48, (tonumber(Config.CrosshairSize) or 14) + 2)
+		updateCrosshairVisual(elapsedClock)
+	end)
+	UI.Buttons["FullWeapons"].MouseButton1Click:Connect(function()
+		Config.FullWeaponsHook = not Config.FullWeaponsHook
+		syncAllUiTexts()
+	end)
+	UI.Buttons["BulletTeleport"].MouseButton1Click:Connect(function()
+		Config.BulletTeleport = not Config.BulletTeleport
+		syncAllUiTexts()
+	end)
+	UI.Buttons["BulletTpDist"].MouseButton1Click:Connect(function()
+		Config.BulletTeleportDist = cyclePreset(TELEPORT_OFFSET_PRESETS, Config.BulletTeleportDist, 1)
+		syncAllUiTexts()
+	end)
+	UI.Buttons["HookRemotes"].MouseButton1Click:Connect(function()
+		Config.HookRemotes = not Config.HookRemotes
+		syncAllUiTexts()
+	end)
+	UI.Buttons["FixDame"].MouseButton1Click:Connect(function()
+		Config.FixDameSilent = not Config.FixDameSilent
+		syncAllUiTexts()
+	end)
+	UI.Buttons["ScopeFix"].MouseButton1Click:Connect(function()
+		Config.ScopeStableFix = not Config.ScopeStableFix
+		syncAllUiTexts()
+	end)
+
+	UI.Buttons["ESPEnabled"].MouseButton1Click:Connect(function()
 		Config.ESPEnabled = not Config.ESPEnabled
-		ESPEnabledBtn.Text = getESPEnabledText()
-		ESPEnabledBtn.BackgroundColor3 = Config.ESPEnabled and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+		syncAllUiTexts()
 		if not Config.ESPEnabled then hideUnusedEspEntries(1) end
 	end)
-	ESPBoxBtn.MouseButton1Click:Connect(function()
-		Config.ESPBox = not Config.ESPBox
-		ESPBoxBtn.Text = getESPBoxText()
-		ESPBoxBtn.BackgroundColor3 = Config.ESPBox and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+	UI.Buttons["ESPTeamCheck"].MouseButton1Click:Connect(function()
+		Config.ESPTeamCheck = not Config.ESPTeamCheck
+		Config.SilentTeamCheck = Config.ESPTeamCheck
+		syncAllUiTexts()
 	end)
-	ESPFixedSizeBtn.MouseButton1Click:Connect(function()
-		Config.ESPFixedSize = not Config.ESPFixedSize
-		ESPFixedSizeBtn.Text = getESPFixedSizeText()
-		ESPFixedSizeBtn.BackgroundColor3 = Config.ESPFixedSize and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end)
-	ESPStanceBtn.MouseButton1Click:Connect(function()
-		Config.ESPStanceLabel = not Config.ESPStanceLabel
-		ESPStanceBtn.Text = getESPStanceText()
-		ESPStanceBtn.BackgroundColor3 = Config.ESPStanceLabel and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end)
-	ESPHealthBtn.MouseButton1Click:Connect(function()
-		Config.ESPHealthBar = not Config.ESPHealthBar
-		ESPHealthBtn.Text = getESPHealthText()
-		ESPHealthBtn.BackgroundColor3 = Config.ESPHealthBar and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end)
-	ESPDistBtn.MouseButton1Click:Connect(function()
-		Config.ESPDistance = not Config.ESPDistance
-		ESPDistBtn.Text = getESPDistText()
-		ESPDistBtn.BackgroundColor3 = Config.ESPDistance and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end)
-	ESPWallBtn.MouseButton1Click:Connect(function()
+	UI.Buttons["ESPWallCheck"].MouseButton1Click:Connect(function()
 		Config.ESPWallCheck = not Config.ESPWallCheck
-		ESPWallBtn.Text = getESPWallText()
-		ESPWallBtn.BackgroundColor3 = Config.ESPWallCheck and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+		syncAllUiTexts()
 	end)
-	ESPDistMinus.MouseButton1Click:Connect(function()
-		Config.ESPMaxDistance = math.max(150, (tonumber(Config.ESPMaxDistance) or 350) - 150)
+	UI.Buttons["ESPStance"].MouseButton1Click:Connect(function()
+		Config.ESPStance = not Config.ESPStance
+		syncAllUiTexts()
+	end)
+	UI.Buttons["ESPBox"].MouseButton1Click:Connect(function()
+		Config.ESPBox = not Config.ESPBox
+		syncAllUiTexts()
+	end)
+	UI.Buttons["ESPHealth"].MouseButton1Click:Connect(function()
+		Config.ESPHealthBar = not Config.ESPHealthBar
+		syncAllUiTexts()
+	end)
+	UI.Buttons["ESPDist"].MouseButton1Click:Connect(function()
+		Config.ESPDistance = not Config.ESPDistance
+		syncAllUiTexts()
+	end)
+	steppers.espDistMinus.MouseButton1Click:Connect(function()
+		Config.ESPMaxDistance = math.max(150, (tonumber(Config.ESPMaxDistance) or 1500) - 150)
 		updateFOVVisual()
 	end)
-	ESPDistPlus.MouseButton1Click:Connect(function()
-		Config.ESPMaxDistance = math.min(1500, (tonumber(Config.ESPMaxDistance) or 350) + 150)
+	steppers.espDistPlus.MouseButton1Click:Connect(function()
+		Config.ESPMaxDistance = math.min(1500, (tonumber(Config.ESPMaxDistance) or 1500) + 150)
 		updateFOVVisual()
 	end)
-	AntiKickBtn.MouseButton1Click:Connect(function()
+
+	UI.Buttons["AntiKick"].MouseButton1Click:Connect(function()
 		Config.AntiKickClient = not Config.AntiKickClient
-		AntiKickBtn.Text = getAntiKickText()
-		AntiKickBtn.BackgroundColor3 = Config.AntiKickClient and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+		syncAllUiTexts()
 	end)
-	SafeAngleBtn.MouseButton1Click:Connect(function()
+	UI.Buttons["SafeAngle"].MouseButton1Click:Connect(function()
 		Config.SafeAngleClamp = not Config.SafeAngleClamp
-		SafeAngleBtn.Text = getSafeAngleText()
-		SafeAngleBtn.BackgroundColor3 = Config.SafeAngleClamp and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+		syncAllUiTexts()
 	end)
-	AutoSeatBtn.MouseButton1Click:Connect(function()
+	UI.Buttons["AutoSeat"].MouseButton1Click:Connect(function()
 		Config.AutoSeatToggle = not Config.AutoSeatToggle
-		AutoSeatBtn.Text = getAutoSeatText()
-		AutoSeatBtn.BackgroundColor3 = Config.AutoSeatToggle and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-		syncVehicleAutoState()
+		syncVehicleAutoState(LocalPlayer.Character)
+		syncAllUiTexts()
 	end)
-	AimModeBtn.MouseButton1Click:Connect(function()
-		Config.AimMode = cyclePreset(AIM_TARGET_MODES, Config.AimMode, "Player + NPC")
-		AimModeBtn.Text = getAimModeText()
-	end)
-	ToggleFOVBtn.MouseButton1Click:Connect(function()
-		Config.ShowFOV = not Config.ShowFOV
-		ToggleFOVBtn.Text = Config.ShowFOV and "FOV Silent: HIỆN" or "FOV Silent: ẨN"
-		updateFOVVisual()
-	end)
-	TargetPartBtn.MouseButton1Click:Connect(function()
-		Config.TargetPart = cyclePreset(TARGET_PART_MODES, Config.TargetPart, "Head")
-		TargetPartBtn.Text = getTargetPartText()
-	end)
-	HeadshotChanceBtn.MouseButton1Click:Connect(function()
-		Config.HeadshotChance = cyclePreset(HEADSHOT_CHANCE_PRESETS, Config.HeadshotChance, 50)
-		HeadshotChanceBtn.Text = getHeadshotChanceText()
-	end)
-	MaxDistBtn.MouseButton1Click:Connect(function()
-		if Config.MaxDistance == 0 then Config.MaxDistance = 150
-		elseif Config.MaxDistance == 150 then Config.MaxDistance = 250
-		elseif Config.MaxDistance == 250 then Config.MaxDistance = 400
-		else Config.MaxDistance = 0 end
-		MaxDistBtn.Text = getMaxDistText()
-	end)
-	AutoSmartBtn.MouseButton1Click:Connect(function()
-		Config.AutoSmartAim = not Config.AutoSmartAim
-		AutoSmartBtn.Text = getAutoSmartText()
-	end)
-	NoRecoilBtn.MouseButton1Click:Connect(function()
-		Config.NoRecoil = not Config.NoRecoil
-		NoRecoilBtn.Text = getNoRecoilText()
-	end)
-	StraightBulletBtn.MouseButton1Click:Connect(function()
-		Config.StraightBullet = not Config.StraightBullet
-		StraightBulletBtn.Text = getStraightBulletText()
-	end)
-	TeamCheckBtn.MouseButton1Click:Connect(function()
-		Config.TeamCheck = not Config.TeamCheck
-		TeamCheckBtn.Text = Config.TeamCheck and "Kiểm tra đồng đội: BẬT" or "Kiểm tra đồng đội: TẮT"
-	end)
-	WallCheckBtn.MouseButton1Click:Connect(function()
-		Config.WallCheck = not Config.WallCheck
-		WallCheckBtn.Text = Config.WallCheck and "WallCheck Silent: BẬT" or "WallCheck Silent: TẮT"
-	end)
-	SevenFingerBtn.MouseButton1Click:Connect(function()
+	UI.Buttons["SevenFinger"].MouseButton1Click:Connect(function()
 		Config.SevenFingerGesture = not Config.SevenFingerGesture
-		SevenFingerBtn.Text = getSevenFingerText()
-		SevenFingerBtn.BackgroundColor3 = Config.SevenFingerGesture and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
+		syncAllUiTexts()
 	end)
-	FarRenderBtn.MouseButton1Click:Connect(function()
-		Config.FarRender = not Config.FarRender
-		FarRenderBtn.Text = getFarRenderText()
-		FarRenderBtn.BackgroundColor3 = Config.FarRender and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-		applyFarRenderState(Config.FarRender)
+	UI.Buttons["SaveConfig"].MouseButton1Click:Connect(function()
+		saveConfigByName(UI.SaveNameBox and UI.SaveNameBox.Text or Config.SaveName)
+		if Config.AutoLoadEnabled then saveAutoLoadMeta(true, Config.SaveName) end
 	end)
-	TriggerBotBtn.MouseButton1Click:Connect(function()
-		Config.TriggerBot = not Config.TriggerBot
-		TriggerBotBtn.Text = getTriggerBotText()
-		TriggerBotBtn.BackgroundColor3 = Config.TriggerBot and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-		updateFOVVisual()
-	end)
-	TriggerWallBtn.MouseButton1Click:Connect(function()
-		Config.TriggerBotWallCheck = not Config.TriggerBotWallCheck
-		TriggerWallBtn.Text = getTriggerWallText()
-		TriggerWallBtn.BackgroundColor3 = Config.TriggerBotWallCheck and Color3.fromRGB(56, 118, 29) or COLOR_ITEM_DARK
-	end)
-	SaveBtn.MouseButton1Click:Connect(function()
-		saveConfigByName(SaveNameBox and SaveNameBox.Text or Config.SaveName)
-		if Config.AutoLoadEnabled then
-			saveAutoLoadMeta(true, Config.SaveName)
-		end
-	end)
-	AutoLoadToggleBtn.MouseButton1Click:Connect(function()
+	UI.Buttons["AutoLoad"].MouseButton1Click:Connect(function()
 		Config.AutoLoadEnabled = not Config.AutoLoadEnabled
-		local cleanName = sanitizeSaveName(SaveNameBox and SaveNameBox.Text or Config.SaveName)
+		local cleanName = sanitizeSaveName(UI.SaveNameBox and UI.SaveNameBox.Text or Config.SaveName)
 		Config.SaveName = cleanName
 		saveAutoLoadMeta(Config.AutoLoadEnabled, cleanName)
-		AutoLoadToggleBtn.Text = getAutoLoadText()
+		syncAllUiTexts()
 		setSaveStatus(Config.AutoLoadEnabled and ("Auto Load: " .. cleanName) or "Auto Load: TẮT", true)
 	end)
-	DeleteSaveBtn.MouseButton1Click:Connect(function()
-		deleteConfigByName(SaveNameBox and SaveNameBox.Text or Config.SaveName)
+	UI.Buttons["DeleteSave"].MouseButton1Click:Connect(function()
+		deleteConfigByName(UI.SaveNameBox and UI.SaveNameBox.Text or Config.SaveName)
 	end)
-	ResetBtn.MouseButton1Click:Connect(function()
-		local keepSaveName = sanitizeSaveName(SaveNameBox and SaveNameBox.Text or Config.SaveName)
+	UI.Buttons["ResetConfig"].MouseButton1Click:Connect(function()
+		local keepSaveName = sanitizeSaveName(UI.SaveNameBox and UI.SaveNameBox.Text or Config.SaveName)
 		local keepAutoLoad = Config.AutoLoadEnabled
 		Config = getDefaultConfig()
 		Config.SaveName = keepSaveName
@@ -1777,695 +2183,522 @@ pcall(function()
 		userDesiredEnabled = Config.Enabled
 		pausedByVehicle = false
 		syncAllUiTexts()
-		applyFarRenderState(false)
 		setSaveStatus("Đã reset về mặc định", true)
 	end)
-	DebugLogBtn.MouseButton1Click:Connect(function()
+	UI.Buttons["DebugLog"].MouseButton1Click:Connect(function()
 		Config.DebugLog = not Config.DebugLog
-		DebugLogBtn.Text = Config.DebugLog and "Debug Log: BẬT" or "Debug Log: TẮT"
+		syncAllUiTexts()
 	end)
-	TrigFOVMinus.MouseButton1Click:Connect(function()
-		Config.TriggerFOVRadius = math.max(1, Config.TriggerFOVRadius - 1)
-		updateFOVVisual()
-	end)
-	TrigFOVPlus.MouseButton1Click:Connect(function()
-		Config.TriggerFOVRadius = math.min(10, Config.TriggerFOVRadius + 1)
-		updateFOVVisual()
-	end)
-	FOVMinus.MouseButton1Click:Connect(function()
-		Config.FOVRadius = math.max(30, Config.FOVRadius - 15)
-		updateFOVVisual()
-	end)
-	FOVPlus.MouseButton1Click:Connect(function()
-		Config.FOVRadius = math.min(450, Config.FOVRadius + 15)
-		updateFOVVisual()
-	end)
+end
 
-	mountGui(ScreenGui)
+local function initDetachedMenuSystem()
+	if UI.ScreenGui then
+		pcall(function() UI.ScreenGui:Destroy() end)
+	end
+
+	local closeBtn = createDetachedGuiBase()
+	local steppers = populatePanelControls()
+	wireDetachedEvents(closeBtn, steppers)
 
 	local autoFlag, autoName = loadAutoLoadMeta()
 	if autoFlag then
 		Config.AutoLoadEnabled = true
 		loadConfigByName(autoName, true)
-		if SaveStatusLabel then
-			setSaveStatus("Auto Load: " .. Config.SaveName, true)
-		end
+		setSaveStatus("Auto Load: " .. Config.SaveName, true)
 	end
 
-	switchTab(Config.ActiveTab)
+	isHiddenByGesture = false
+	isPanelOpen = true
 	syncAllUiTexts()
-	applyFarRenderState(Config.FarRender)
-end)
+	applyDetachedLayoutState()
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		isFiringInputHeld = true
-	elseif input.UserInputType == Enum.UserInputType.Touch then
-		if not activeTouches[input] then
-			activeTouches[input] = true
-			activeTouchCount = activeTouchCount + 1
-		end
-		if activeTouchCount >= 7 and not sevenFingerTriggeredThisTouch then
+	if not mountGui(UI.ScreenGui) then
+		warn("[SilentAimGemini] Không thể gắn ScreenGui vào giao diện.")
+	end
+end
+
+local okGui, guiErr = pcall(initDetachedMenuSystem)
+if not okGui then
+	warn("[SilentAimGemini] Lỗi khởi tạo menu: " .. tostring(guiErr))
+end
+
+UserInputService.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch and not activeTouches[input] then
+		activeTouches[input] = true
+		activeTouchCount = activeTouchCount + 1
+		if activeTouchCount >= 7 and not sevenFingerTriggeredThisTouch and Config.SevenFingerGesture then
 			sevenFingerTriggeredThisTouch = true
-			if Config.SevenFingerGesture then
-				isMenuHiddenByGesture = not isMenuHiddenByGesture
-				applyMenuVisibilityAndMinimize()
-			end
+			isHiddenByGesture = not isHiddenByGesture
+			applyDetachedLayoutState()
 		end
-		if not gameProcessed then isFiringInputHeld = true end
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 then
-		isFiringInputHeld = false
-	elseif input.UserInputType == Enum.UserInputType.Touch then
-		if activeTouches[input] then
-			activeTouches[input] = nil
-			activeTouchCount = math.max(0, activeTouchCount - 1)
-		end
+	if input.UserInputType == Enum.UserInputType.Touch and activeTouches[input] then
+		activeTouches[input] = nil
+		activeTouchCount = math.max(0, activeTouchCount - 1)
 		if activeTouchCount < 7 then sevenFingerTriggeredThisTouch = false end
-		if activeTouchCount == 0 then isFiringInputHeld = false end
 	end
 end)
 
-local function getOriginPosition(cam)
-	local char = LocalPlayer.Character
-	if char then
-		local hrp = char:FindFirstChild("HumanoidRootPart")
-		if hrp and hrp:IsA("BasePart") and isFiniteVector3(hrp.Position) then
-			return hrp.Position
-		end
-	end
-	if cam and isFiniteVector3(cam.CFrame.Position) then
-		return cam.CFrame.Position
-	end
-	return Vector3.zero
-end
-
-local function triggerAsyncNpcScan()
+-- ============================================================================
+-- 9. TÌM MỤC TIÊU, CHUYỂN HƯỚNG ĐẠN & VÒNG LẶP CHÍNH
+-- ============================================================================
+local function triggerAsyncNpcScan(myChar)
 	if isScanningNpc or not shouldTargetNpcs() then return end
 	isScanningNpc = true
 	task.spawn(function()
-		local newEntries = {}
-		local myChar = LocalPlayer.Character
+		local results = {}
+		local seen = {}
 		pcall(function()
-			for _, obj in ipairs(Workspace:GetChildren()) do
-				if obj:IsA("Model") and obj ~= myChar and not PlayerCharacterSet[obj] then
-					local hum = obj:FindFirstChildOfClass("Humanoid")
-					if hum and hum.Health > 0 then
-						table.insert(newEntries, { model = obj, hum = hum })
+			local function addModel(model)
+				if #results >= MAX_NPC_SCAN or not model or not model:IsA("Model") then return end
+				if isLocalPlayerModel(model, myChar) or PlayerCharacterSet[model] or seen[model] then return end
+				local hum = findAnyHumanoid(model)
+				if hum and isModelAlive(model, hum, myChar) then
+					seen[model] = true
+					table.insert(results, { model = model, hum = hum })
+				end
+			end
+
+			local foundNamedContainer = false
+			for _, folderName in ipairs(NPC_CONTAINER_NAMES) do
+				local folder = Workspace:FindFirstChild(folderName)
+				if folder then
+					foundNamedContainer = true
+					for _, desc in ipairs(folder:GetDescendants()) do
+						if #results >= MAX_NPC_SCAN then break end
+						if desc:IsA("Model") then addModel(desc) end
 					end
 				end
 			end
-			if #newEntries == 0 or Config.FarRender then
-				for _, obj in ipairs(Workspace:GetDescendants()) do
-					if obj:IsA("Model") and obj ~= myChar and not PlayerCharacterSet[obj] then
-						local hum = obj:FindFirstChildOfClass("Humanoid")
-						if hum and hum.Health > 0 then
-							table.insert(newEntries, { model = obj, hum = hum })
+
+			if not foundNamedContainer then
+				for _, obj in ipairs(Workspace:GetChildren()) do
+					if #results >= MAX_NPC_SCAN then break end
+					if obj:IsA("Model") then
+						addModel(obj)
+					elseif obj:IsA("Folder") then
+						for _, child in ipairs(obj:GetChildren()) do
+							if #results >= MAX_NPC_SCAN then break end
+							if child:IsA("Model") then addModel(child) end
 						end
 					end
 				end
 			end
 		end)
-		CachedNpcEntries = newEntries
+		CachedNpcEntries = results
 		isScanningNpc = false
 	end)
 end
 
-local function estimateTargetVelocity(part, dt, distance)
-	if not part or not part:IsA("BasePart") or not isFiniteVector3(part.Position) then
-		return Vector3.zero
-	end
-	local currentPos = part.Position
-	local assemblyVel = part.AssemblyLinearVelocity
-	if not isFiniteVector3(assemblyVel) then assemblyVel = Vector3.zero end
-	local estimatedVel = assemblyVel
-
-	if prevTargetPart == part and prevTargetPos and prevSampleTime and dt > 0.001 then
-		local frameVel = (currentPos - prevTargetPos) / dt
-		if isFiniteVector3(frameVel) and frameVel.Magnitude < 160 then
-			local blend = 0.65
-			estimatedVel = (assemblyVel.Magnitude > 1 and frameVel.Magnitude > 1) and assemblyVel:Lerp(frameVel, blend) or frameVel
-		end
-	end
-
-	prevTargetPart = part
-	prevTargetPos = currentPos
-	prevTargetVel = estimatedVel
-	prevSampleTime = elapsedClock
-	return isFiniteVector3(estimatedVel) and estimatedVel or Vector3.zero
+local function isWithinSafeServerAngle(cam, worldPos)
+	if not Config.SafeAngleClamp or not cam then return true end
+	local camPos = getAimOrigin(cam, LocalPlayer.Character)
+	local cf = cam.CFrame
+	if typeof(cf) ~= "CFrame" or not isFiniteVector3(camPos) then return true end
+	local toTarget = worldPos - camPos
+	local dist = toTarget.Magnitude
+	if dist <= 25 then return true end
+	local dot = math.clamp(cf.LookVector.Unit:Dot(toTarget.Unit), -1, 1)
+	local angleDeg = math.deg(math.acos(dot))
+	local zoomBonus = isScopeActive(cam) and 35 or 0
+	local baseLimit = math.max(tonumber(Config.MaxSafeAngleDeg) or 75, 45)
+	local distBonus = math.clamp(dist / 150, 0, 25)
+	return angleDeg <= (baseLimit + distBonus + zoomBonus)
 end
 
-local function computePredictedPosition(origin, part, velocity)
-	if not part or not isFiniteVector3(part.Position) then return nil end
-	local basePos = part.Position
-	if Config.StraightBullet or not Config.AutoSmartAim or not isFiniteVector3(origin) then
-		return basePos
-	end
-	local dist = (basePos - origin).Magnitude
-	local moveSpeed = isFiniteVector3(velocity) and velocity.Magnitude or 0
-	if moveSpeed < 2.5 then return basePos end
+local function getAnchorScreenDistIfInFOV(cam, cx, cy, fovSq, rig)
+	if not rig then return nil end
+	local partsToCheck = { rig.head, rig.hrp, rig.torso, rig.anchor }
+	local bestDistSq = nil
 
-	local nearScale = math.clamp((dist - 18) / 45, 0, 1)
-	if nearScale <= 0.05 then return basePos end
-
-	local effectiveSpeed = math.max(350, tonumber(Config.BulletSpeed) or 950)
-	local rawLead = dist / effectiveSpeed
-	local maxLead = math.min(tonumber(Config.MaxLeadTime) or 0.24, 0.22)
-	local leadTime = math.clamp(rawLead * nearScale * 0.75, 0, maxLead)
-
-	local predicted = basePos + (velocity * leadTime)
-	if (predicted - basePos).Magnitude > 4.5 then
-		predicted = basePos + (predicted - basePos).Unit * 4.5
-	end
-	return isFiniteVector3(predicted) and predicted or basePos
-end
-
-local function isWithinMaxDistance(origin, part)
-	if not part or not isFiniteVector3(part.Position) then return true end
-	local dist = (part.Position - origin).Magnitude
-	if Config.FarRender then
-		if Config.MaxDistance > 0 then
-			return dist <= math.max(Config.MaxDistance, 2500)
-		end
-		return dist <= 100000
-	end
-	if Config.MaxDistance <= 0 then
-		if Config.AutoSmartAim then return dist <= 10000 end
-		return true
-	end
-	return dist <= Config.MaxDistance
-end
-
-local function isModelInTriggerFOV(model, hum, cam, originPos, centerX, centerY, radius)
-	if not model or not hum or hum.Health <= 0 then return false end
-	local checkParts = {
-		model:FindFirstChild("Head"),
-		model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso"),
-		model:FindFirstChild("HumanoidRootPart")
-	}
-	for _, p in ipairs(checkParts) do
-		if p and p:IsA("BasePart") and isFiniteVector3(p.Position) and isWithinMaxDistance(originPos, p) then
-			local worldPt = p.Position
-			if CachedTarget == p and CachedAimPos and isFiniteVector3(CachedAimPos) then
-				worldPt = CachedAimPos
+	for _, part in ipairs(partsToCheck) do
+		local pos = safePartPos(part)
+		if pos then
+			local sp, onScreen = cam:WorldToViewportPoint(pos)
+			if isFiniteNumber(sp.Z) and sp.Z > 0.001 and (onScreen or sp.Z < 8) then
+				local dx = sp.X - cx
+				local dy = sp.Y - cy
+				local distSq = dx * dx + dy * dy
+				if distSq <= fovSq and (not bestDistSq or distSq < bestDistSq) then
+					bestDistSq = distSq
+				end
 			end
-			local screenPos, onScreen = cam:WorldToViewportPoint(worldPt)
-			if onScreen and isFiniteNumber(screenPos.Z) and screenPos.Z > 0 and isFiniteNumber(screenPos.X) and isFiniteNumber(screenPos.Y) then
-				local dx = screenPos.X - centerX
-				local dy = screenPos.Y - centerY
-				if math.sqrt(dx * dx + dy * dy) <= radius then
-					if not Config.TriggerBotWallCheck then
-						return true
-					end
-					if isTargetOnVehicleOrMovingPlatform(model, p, hum) then
-						return true
-					end
-					local rayDelta = worldPt - cam.CFrame.Position
-					if rayDelta.Magnitude > 0.01 then
-						SharedWallParams.FilterDescendantsInstances = { LocalPlayer.Character, model }
-						local okWall, wallHit = pcall(function()
-							return Workspace:Raycast(cam.CFrame.Position, rayDelta, SharedWallParams)
-						end)
-						if okWall and (wallHit == nil or isGhostOrNonSolidPart(wallHit.Instance)) then
-							return true
+		end
+	end
+
+	return bestDistSq and math.sqrt(bestDistSq) or nil
+end
+
+local function evalCharacterTarget(cam, cx, cy, effectiveFov, fovSq, model, hum, bestPart, bestPos, bestScreenDist, myChar)
+	if isLocalPlayerModel(model, myChar) or not isModelAlive(model, hum, myChar) then
+		return bestPart, bestPos, bestScreenDist
+	end
+
+	local rig = getCachedModelRig(model)
+	if not rig then return bestPart, bestPos, bestScreenDist end
+
+	local anchorDist = getAnchorScreenDistIfInFOV(cam, cx, cy, fovSq, rig)
+	if not anchorDist then return bestPart, bestPos, bestScreenDist end
+
+	local closestLimbScreenDist = anchorDist
+	if Config.TargetPart == "Random" and #rig.limbs > 1 then
+		for _, limb in ipairs(rig.limbs) do
+			if limb ~= rig.anchor then
+				local p = safePartPos(limb)
+				if p then
+					local sp, onScreen = cam:WorldToViewportPoint(p)
+					if isFiniteNumber(sp.Z) and sp.Z > 0.001 and (onScreen or sp.Z < 8) then
+						local dx = sp.X - cx
+						local dy = sp.Y - cy
+						local d = math.sqrt(dx * dx + dy * dy)
+						if d <= effectiveFov and d < closestLimbScreenDist then
+							closestLimbScreenDist = d
 						end
 					end
 				end
 			end
 		end
 	end
-	return false
+
+	if closestLimbScreenDist > bestScreenDist then
+		return bestPart, bestPos, bestScreenDist
+	end
+
+	local chosenPart, chosenPos = pickModelTargetPart(model, rig, cam, myChar)
+	if not chosenPart or not chosenPos then
+		return bestPart, bestPos, bestScreenDist
+	end
+
+	if not isWithinSafeServerAngle(cam, chosenPos) then
+		return bestPart, bestPos, bestScreenDist
+	end
+	if Config.WallCheck and checkWallOcclusion(model, chosenPos, cam, myChar) then
+		return bestPart, bestPos, bestScreenDist
+	end
+
+	return chosenPart, chosenPos, closestLimbScreenDist
 end
 
-local function isEnemyInsideTriggerFOV(cam, originPos, trigFOV)
-	if not cam then return false end
+local function findBestTarget(cam, myChar)
+	if not cam then return nil, nil end
 	local vp = cam.ViewportSize
-	local centerX = vp.X * 0.5
-	local centerY = vp.Y * 0.5
-	local radius = math.clamp(tonumber(trigFOV) or 6, 1, 10)
+	if vp.X <= 0 or vp.Y <= 0 then return nil, nil end
+	local cx, cy = vp.X * 0.5, vp.Y * 0.5
+	local effectiveFov = getEffectiveScreenFOVRadius(cam, Config.FOVRadius)
+	local fovSq = effectiveFov * effectiveFov
+	local bestPart = nil
+	local bestPos = nil
+	local bestScreenDist = effectiveFov
+	local evaluated = 0
 
 	if shouldTargetPlayers() then
-		for _, player in ipairs(Players:GetPlayers()) do
-			if isEnemyPlayer(player) then
-				local char = player.Character
-				local hum = char and char:FindFirstChildOfClass("Humanoid")
-				if hum and isModelInTriggerFOV(char, hum, cam, originPos, centerX, centerY, radius) then
-					return true
+		for _, p in ipairs(Players:GetPlayers()) do
+			if evaluated >= MAX_AIM_EVAL then break end
+			local char = p.Character
+			if p ~= LocalPlayer and char and char.Parent and not isLocalPlayerModel(char, myChar) then
+				if not Config.SilentTeamCheck or not isSameTeamPlayer(p) then
+					evaluated = evaluated + 1
+					bestPart, bestPos, bestScreenDist = evalCharacterTarget(
+						cam, cx, cy, effectiveFov, fovSq,
+						char, char:FindFirstChildOfClass("Humanoid"),
+						bestPart, bestPos, bestScreenDist, myChar
+					)
 				end
 			end
 		end
 	end
 
 	if shouldTargetNpcs() then
-		local checkedModels = {}
-		for _, entry in ipairs(CachedNpcEntries) do
-			local npcModel = entry.model
-			local hum = entry.hum
-			if npcModel and npcModel.Parent and not PlayerCharacterSet[npcModel] and npcModel ~= LocalPlayer.Character and hum and hum.Parent and hum.Health > 0 then
-				checkedModels[npcModel] = true
-				if isModelInTriggerFOV(npcModel, hum, cam, originPos, centerX, centerY, radius) then
-					return true
-				end
-			end
-		end
-		for _, obj in ipairs(Workspace:GetChildren()) do
-			if obj:IsA("Model") and not checkedModels[obj] and not PlayerCharacterSet[obj] and obj ~= LocalPlayer.Character then
-				local hum = obj:FindFirstChildOfClass("Humanoid")
-				if hum and hum.Health > 0 and isModelInTriggerFOV(obj, hum, cam, originPos, centerX, centerY, radius) then
-					return true
+		for _, item in ipairs(CachedNpcEntries) do
+			if evaluated >= MAX_AIM_EVAL then break end
+			local m = item.model
+			if m and m.Parent and not isLocalPlayerModel(m, myChar) and not PlayerCharacterSet[m] then
+				if not Config.SilentTeamCheck or not isSameTeamModel(m, myChar) then
+					evaluated = evaluated + 1
+					bestPart, bestPos, bestScreenDist = evalCharacterTarget(
+						cam, cx, cy, effectiveFov, fovSq,
+						m, item.hum,
+						bestPart, bestPos, bestScreenDist, myChar
+					)
 				end
 			end
 		end
 	end
 
+	return bestPart, bestPos
+end
+
+local function computeRedirectedDirection(originPos, goalPt, fallbackMag)
+	if not isFiniteVector3(originPos) or not isFiniteVector3(goalPt) then return nil end
+	local delta = goalPt - originPos
+	if delta.Magnitude <= 0.05 then return nil end
+	local mag = (isFiniteNumber(fallbackMag) and fallbackMag > 0.001) and fallbackMag or delta.Magnitude
+	return delta.Unit * mag
+end
+
+local function resolveEffectiveGoal(aimPt, _originPos, _myChar)
+	if not isFiniteVector3(aimPt) then return nil end
+	return aimPt
+end
+
+local function rewritePayloadTable(tbl, aimPt, originHint, myChar)
+	if type(tbl) ~= "table" then return false end
+	local changed = false
+	local tblOrigin = isFiniteVector3(tbl.Origin) and tbl.Origin
+		or (isFiniteVector3(tbl.origin) and tbl.origin)
+		or (isFiniteVector3(tbl.StartPos) and tbl.StartPos)
+		or (isFiniteVector3(tbl.Start) and tbl.Start)
+		or (typeof(tbl.CameraCFrame) == "CFrame" and tbl.CameraCFrame.Position)
+		or originHint
+
+	local goalPt = resolveEffectiveGoal(aimPt, tblOrigin, myChar) or aimPt
+
+	for k, v in pairs(tbl) do
+		local lk = type(k) == "string" and k:lower() or ""
+		if lk == "part" or lk == "targetpart" or lk == "hitpart" or lk == "limb" or lk == "head" then
+			if ActiveTargetPart and ActiveTargetPart.Parent then
+				tbl[k] = ActiveTargetPart
+				changed = true
+			end
+		elseif lk == "target" or lk == "enemy" or lk == "victim" or lk == "humanoid" or lk == "character" then
+			if ActiveTargetPart and ActiveTargetPart.Parent then
+				local model = ActiveTargetPart:FindFirstAncestorOfClass("Model")
+				if lk == "humanoid" then
+					local hum = model and findAnyHumanoid(model)
+					if hum then tbl[k] = hum; changed = true end
+				elseif lk == "character" or lk == "enemy" or lk == "victim" then
+					if model then tbl[k] = model; changed = true end
+				else
+					tbl[k] = ActiveTargetPart
+					changed = true
+				end
+			end
+		elseif isFiniteVector3(v) then
+			if lk:find("dir") or lk:find("ray") or lk:find("look") or lk:find("unit") then
+				local redir = computeRedirectedDirection(tblOrigin, goalPt, v.Magnitude)
+				if redir then
+					tbl[k] = (lk:find("unit") and redir.Unit) or redir
+					changed = true
+				end
+			elseif lk:find("hit") or lk:find("pos") or lk:find("position") or lk:find("end") or lk:find("goal") or lk:find("aim") then
+				if not (lk:find("origin") or lk:find("start") or lk:find("muzzle") or lk:find("normal")) then
+					tbl[k] = (lk:find("aim") and aimPt) or goalPt
+					changed = true
+				end
+			end
+		elseif typeof(v) == "Ray" and isFiniteVector3(v.Origin) then
+			local rayGoal = resolveEffectiveGoal(aimPt, v.Origin, myChar) or goalPt
+			local redir = computeRedirectedDirection(v.Origin, rayGoal, v.Direction.Magnitude)
+			if redir then
+				tbl[k] = Ray.new(v.Origin, redir)
+				changed = true
+			end
+		elseif type(v) == "table" then
+			if rewritePayloadTable(v, aimPt, tblOrigin, myChar) then
+				changed = true
+			end
+		end
+	end
+	return changed
+end
+
+local function redirectWorkspaceCall(method, args, aimPt, myChar)
+	if method == "Raycast" then
+		local origin, dir = args[1], args[2]
+		if isFiniteVector3(origin) and isFiniteVector3(dir) then
+			local goalPt = resolveEffectiveGoal(aimPt, origin, myChar) or aimPt
+			if (goalPt - origin).Magnitude > 0.1 then
+				local redir = computeRedirectedDirection(origin, goalPt, dir.Magnitude)
+				if redir then args[2] = redir; return true end
+			end
+		end
+	elseif method == "Spherecast" or method == "Blockcast" then
+		local origin, _, dir = args[1], args[2], args[3]
+		if isFiniteVector3(origin) and isFiniteVector3(dir) then
+			local goalPt = resolveEffectiveGoal(aimPt, origin, myChar) or aimPt
+			if (goalPt - origin).Magnitude > 0.1 then
+				local redir = computeRedirectedDirection(origin, goalPt, dir.Magnitude)
+				if redir then args[3] = redir; return true end
+			end
+		end
+	elseif method == "Shapecast" then
+		local _, dir = args[1], args[2]
+		if isFiniteVector3(dir) then
+			local cam = Workspace.CurrentCamera
+			local orig = getAimOrigin(cam, myChar)
+			local goalPt = resolveEffectiveGoal(aimPt, orig, myChar) or aimPt
+			if (goalPt - orig).Magnitude > 0.1 then
+				local redir = computeRedirectedDirection(orig, goalPt, dir.Magnitude)
+				if redir then args[2] = redir; return true end
+			end
+		end
+	elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+		local ray = args[1]
+		if typeof(ray) == "Ray" and isFiniteVector3(ray.Origin) and isFiniteVector3(ray.Direction) then
+			local goalPt = resolveEffectiveGoal(aimPt, ray.Origin, myChar) or aimPt
+			if (goalPt - ray.Origin).Magnitude > 0.1 then
+				local redir = computeRedirectedDirection(ray.Origin, goalPt, ray.Direction.Magnitude)
+				if redir then args[1] = Ray.new(ray.Origin, redir); return true end
+			end
+		end
+	end
 	return false
-end
-
-local function fireToolEventsIfPresent(tool)
-	if not tool then return false end
-	local triggered = false
-	for _, desc in ipairs(tool:GetDescendants()) do
-		local lower = string.lower(desc.Name or "")
-		if string.find(lower, "fire", 1, true) or string.find(lower, "shoot", 1, true) or string.find(lower, "activate", 1, true) or string.find(lower, "trigger", 1, true) then
-			if desc:IsA("RemoteEvent") then
-				pcall(function()
-					desc:FireServer()
-					triggered = true
-				end)
-			elseif desc:IsA("BindableEvent") then
-				pcall(function()
-					desc:Fire()
-					triggered = true
-				end)
-			end
-		end
-	end
-	return triggered
-end
-
-local function pulseTriggerFire()
-	if isTriggerBurstBusy then return end
-	if elapsedClock - lastTriggerFireTime < 0.08 then return end
-
-	lastTriggerFireTime = elapsedClock
-	isTriggerBurstBusy = true
-
-	local char = LocalPlayer.Character
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	if tool and type(tool.Activate) == "function" then
-		pcall(function() tool:Activate() end)
-	end
-
-	fireToolEventsIfPresent(tool)
-
-	if VirtualInputManager then
-		local cam = Workspace.CurrentCamera
-		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-		local clickX = math.floor(vp.X * 0.5)
-		local clickY = math.floor(vp.Y * 0.5)
-		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 1)
-		end)
-		task.delay(0.03, function()
-			pcall(function()
-				VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 1)
-			end)
-		end)
-	end
-
-	isTriggerBurstBusy = false
-end
-
-local function isWithinSafeServerAngle(cam, worldPos)
-	if not Config.SafeAngleClamp or not cam then return true end
-	local lookDir = cam.CFrame.LookVector
-	local toTarget = worldPos - cam.CFrame.Position
-	if toTarget.Magnitude <= 14 then return true end
-	local dot = math.clamp(lookDir.Unit:Dot(toTarget.Unit), -1, 1)
-	local angleDeg = math.deg(math.acos(dot))
-	local limitDeg = math.max(tonumber(Config.MaxSafeAngleDeg) or 28, 65)
-	return angleDeg <= limitDeg
-end
-
-local function evaluateCandidateModel(model, hum, cam, originPos, centerX, centerY, shortestDistance, partPicker, fovLimit, wallFlag)
-	local part = partPicker(model)
-	if not part or not part:IsA("BasePart") or not isFiniteVector3(part.Position) then
-		return nil, shortestDistance
-	end
-	if not isWithinMaxDistance(originPos, part) then
-		return nil, shortestDistance
-	end
-	if not isWithinSafeServerAngle(cam, part.Position) then
-		return nil, shortestDistance
-	end
-	local screenPos, onScreen = cam:WorldToViewportPoint(part.Position)
-	if onScreen and isFiniteNumber(screenPos.Z) and screenPos.Z > 0 and isFiniteNumber(screenPos.X) and isFiniteNumber(screenPos.Y) then
-		local dx = screenPos.X - centerX
-		local dy = screenPos.Y - centerY
-		local dist = math.sqrt(dx * dx + dy * dy)
-		if dist <= math.min(shortestDistance, fovLimit) and isClearPathWithWallFlag(model, part, part.Position, hum, wallFlag) then
-			return part, dist
-		end
-	end
-	return nil, shortestDistance
-end
-
-local function findBestTarget(partPicker, fovLimit, wallFlag)
-	local cam = Workspace.CurrentCamera
-	if not cam then return nil end
-
-	local vp = cam.ViewportSize
-	local centerX = vp.X * 0.5
-	local centerY = vp.Y * 0.5
-	local originPos = getOriginPosition(cam)
-	local closestPart = nil
-	local shortestDistance = fovLimit
-
-	local checkPlayers = shouldTargetPlayers()
-	local checkNpcs = shouldTargetNpcs()
-
-	if checkPlayers then
-		for _, player in ipairs(Players:GetPlayers()) do
-			if isEnemyPlayer(player) then
-				local char = player.Character
-				local hum = char:FindFirstChildOfClass("Humanoid")
-				local pickedPart, newDist = evaluateCandidateModel(char, hum, cam, originPos, centerX, centerY, shortestDistance, partPicker, fovLimit, wallFlag)
-				if pickedPart then
-					closestPart = pickedPart
-					shortestDistance = newDist
-				end
-			end
-		end
-	end
-
-	if checkNpcs then
-		if elapsedClock - lastNpcScanTime >= (Config.FarRender and 0.6 or 1.2) then
-			lastNpcScanTime = elapsedClock
-			triggerAsyncNpcScan()
-		end
-		for i = #CachedNpcEntries, 1, -1 do
-			local entry = CachedNpcEntries[i]
-			local npcModel = entry.model
-			local hum = entry.hum
-			if npcModel and npcModel.Parent and not PlayerCharacterSet[npcModel] and npcModel ~= LocalPlayer.Character and hum and hum.Parent and hum.Health > 0 then
-				local pickedPart, newDist = evaluateCandidateModel(npcModel, hum, cam, originPos, centerX, centerY, shortestDistance, partPicker, fovLimit, wallFlag)
-				if pickedPart then
-					closestPart = pickedPart
-					shortestDistance = newDist
-				end
-			else
-				table.remove(CachedNpcEntries, i)
-			end
-		end
-	end
-
-	return closestPart
-end
-
-local function updateRainbowUI()
-	if elapsedClock - lastRainbowUpdateTime < 0.03 then return end
-	lastRainbowUpdateTime = elapsedClock
-	if isMinimized then
-		if HButtonStroke then HButtonStroke.Color = COLOR_H_BLACK_BORDER end
-		if HButton then HButton.TextColor3 = COLOR_H_ORANGE_TEXT end
-		return
-	end
-	if mainStroke then
-		mainStroke.Color = Color3.fromHSV((elapsedClock * 0.25) % 1, 1, 1)
-	end
 end
 
 RunService.RenderStepped:Connect(function(dt)
-	local safeDt = isFiniteNumber(dt) and dt or 0.016
-	elapsedClock = elapsedClock + safeDt
-	updateRainbowUI()
+	elapsedClock = elapsedClock + (isFiniteNumber(dt) and math.clamp(dt, 0.001, 0.1) or 0.016)
+	local cam = Workspace.CurrentCamera
+	local myChar = LocalPlayer.Character
 
-	pcall(function()
-		if elapsedClock - lastPlayerSetRebuildTime >= 0.25 then
-			lastPlayerSetRebuildTime = elapsedClock
-			rebuildPlayerCharacterSet()
+	if (elapsedClock - lastRainbowUpdateTime) >= 0.04 then
+		lastRainbowUpdateTime = elapsedClock
+		updateFourCornerWaterHButton(elapsedClock)
+		if Config.CrosshairEnabled and Config.CrosshairColor == "Cầu vồng" then
+			applyCrosshairColorToBars(getCrosshairColorValue(elapsedClock))
 		end
+	end
 
-		if Config.FarRender and (elapsedClock - lastFarRenderSyncTime >= 1.5) then
-			lastFarRenderSyncTime = elapsedClock
-			applyFarRenderState(true)
-		end
+	if (elapsedClock - lastPlayerSetRebuildTime) >= 1.2 then
+		lastPlayerSetRebuildTime = elapsedClock
+		rebuildPlayerCharacterSet()
+	end
 
-		if elapsedClock - lastSeatCheckTime >= 0.1 then
-			lastSeatCheckTime = elapsedClock
-			syncVehicleAutoState()
-		end
+	if shouldTargetNpcs() and (#CachedNpcEntries == 0 or (elapsedClock - lastNpcScanTime) >= 3.0) then
+		lastNpcScanTime = elapsedClock
+		triggerAsyncNpcScan(myChar)
+	end
 
-		local cam = Workspace.CurrentCamera
-		local originPos = getOriginPosition(cam)
+	if (elapsedClock - lastSeatCheckTime) >= 0.5 then
+		lastSeatCheckTime = elapsedClock
+		syncVehicleAutoState(myChar)
+	end
 
-		if elapsedClock - lastEspRenderTime >= 0.016 then
-			lastEspRenderTime = elapsedClock
-			updateESPVisuals(cam, originPos)
-		end
-
-		if isSilentActive() then
-			CachedTarget = findBestTarget(pickModelTargetPart, Config.FOVRadius, Config.WallCheck)
+	if isSilentActive() then
+		local originPos = getAimOrigin(cam, myChar)
+		local tPart, tPos = findBestTarget(cam, myChar)
+		ActiveTargetPart = tPart
+		ActiveAimPos = tPos
+		if tPos then
+			CachedDistance = (tPos - originPos).Magnitude
+			ActiveTeleportPos = tPos
 		else
-			CachedTarget = nil
-		end
-
-		if CachedTarget and CachedTarget.Parent and isFiniteVector3(CachedTarget.Position) then
-			local rawDist = (CachedTarget.Position - originPos).Magnitude
-			CachedTargetVelocity = estimateTargetVelocity(CachedTarget, safeDt, rawDist)
-			CachedAimPos = computePredictedPosition(originPos, CachedTarget, CachedTargetVelocity) or CachedTarget.Position
-			CachedDistance = rawDist
-
-			if Config.WallCheck and (elapsedClock - lastWallCheckTime >= 0.06) then
-				lastWallCheckTime = elapsedClock
-				local hum = CachedTarget.Parent:FindFirstChildOfClass("Humanoid")
-				CachedIsWallBlocked, CachedBypassWall = checkWallOcclusion(CachedTarget.Parent, CachedTarget, CachedAimPos, hum)
-			elseif not Config.WallCheck then
-				CachedIsWallBlocked = false
-				CachedBypassWall = false
-			end
-		else
-			CachedTarget = nil
-			CachedAimPos = nil
-			CachedTargetVelocity = Vector3.zero
 			CachedDistance = 0
-			CachedIsWallBlocked = false
-			CachedBypassWall = false
-			prevTargetPart = nil
-			prevTargetPos = nil
-			prevTargetVel = nil
-			prevSampleTime = nil
+			ActiveTeleportPos = nil
 		end
-
-		if Config.TriggerBot and not pausedByVehicle then
-			local trigRadius = math.clamp(tonumber(Config.TriggerFOVRadius) or 6, 1, 10)
-			if isEnemyInsideTriggerFOV(cam, originPos, trigRadius) then
-				pulseTriggerFire()
-			end
-		end
-
-		if Config.DebugLog then
-			local currentDesc = CachedTarget and (CachedTarget.Parent.Name .. "." .. CachedTarget.Name) or "NONE"
-			if currentDesc ~= lastLoggedTargetName then
-				lastLoggedTargetName = currentDesc
-				logDebug(string.format("Target: %s | Dist: %.1f | Vel: %.1f", currentDesc, CachedDistance, CachedTargetVelocity.Magnitude))
-			end
-		end
-	end)
-end)
-
-local function getActiveSilentAimPoint()
-	if CachedTarget and CachedTarget.Parent and isFiniteVector3(CachedTarget.Position) then
-		if CachedAimPos and isFiniteVector3(CachedAimPos) then
-			return CachedAimPos
-		end
-		return CachedTarget.Position
+	else
+		ActiveTargetPart = nil
+		ActiveAimPos = nil
+		ActiveTeleportPos = nil
+		CachedDistance = 0
 	end
-	return nil
-end
 
-local function aimDirection(origin, originalDirection, targetPos)
-	if not (isFiniteVector3(origin) and isFiniteVector3(targetPos)) then return originalDirection end
-	local toTarget = targetPos - origin
-	if not isFiniteVector3(toTarget) or toTarget.Magnitude <= 1e-5 then return originalDirection end
-	local mag = (isFiniteVector3(originalDirection) and originalDirection.Magnitude > 0) and originalDirection.Magnitude or toTarget.Magnitude
-	local dir = toTarget.Unit * mag
-	return isFiniteVector3(dir) and dir or originalDirection
-end
-
-local function logHookHit(tag)
-	if not Config.DebugLog then return end
-	if elapsedClock - lastHookLogTime >= 0.5 then
-		lastHookLogTime = elapsedClock
-		logDebug("Hook kich hoat: " .. tag)
-	end
-end
-
-local function safeHookMetamethod(target, metamethod, handler)
-	if hookmetamethod then
-		local ok, oldFn = pcall(hookmetamethod, target, metamethod, handler)
-		if ok and oldFn then return oldFn end
-	end
-	if getrawmetatable and setreadonly then
-		local ok, mt = pcall(getrawmetatable, target)
-		if ok and type(mt) == "table" and type(mt[metamethod]) == "function" then
-			local oldFn = mt[metamethod]
-			pcall(setreadonly, mt, false)
-			mt[metamethod] = function(...) return handler(...) end
-			pcall(setreadonly, mt, true)
-			return oldFn
+	if Config.DebugLog then
+		local desc = (ActiveTargetPart and ActiveTargetPart.Parent) and (ActiveTargetPart.Parent.Name .. "." .. ActiveTargetPart.Name) or "NONE"
+		if desc ~= lastLoggedTargetName then
+			lastLoggedTargetName = desc
+			logDebug("Target: " .. desc .. " | Dist: " .. tostring(math.floor(CachedDistance / STUDS_PER_METER)) .. "m")
 		end
 	end
-	return nil
-end
 
-local SUSPICIOUS_REMOTE_PATTERNS = {
-	"kick", "ban", "anticheat", "anti_cheat", "ac_", "flag", "report",
-	"exploit", "cheat", "detect", "security", "sanity", "telemetry", "violation"
-}
-
-local function isSuspiciousClientRemote(inst)
-	if not inst or not (inst:IsA("RemoteEvent") or inst:IsA("RemoteFunction") or inst:IsA("BindableEvent") or inst:IsA("BindableFunction")) then
-		return false
-	end
-	local lowerName = string.lower(inst.Name or "")
-	for _, pat in ipairs(SUSPICIOUS_REMOTE_PATTERNS) do
-		if string.find(lowerName, pat, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
-pcall(function()
-	if hookfunction and LocalPlayer and type(LocalPlayer.Kick) == "function" then
-		local oldKick
-		oldKick = hookfunction(LocalPlayer.Kick, function(self, ...)
-			if Config.AntiKickClient and self == LocalPlayer then
-				logHookHit("Blocked LocalPlayer:Kick()")
-				return nil
-			end
-			return oldKick(self, ...)
-		end)
+	if (elapsedClock - lastEspUpdateTime) >= ESP_LOGIC_INTERVAL then
+		lastEspUpdateTime = elapsedClock
+		updateFOVVisual()
+		local originPos = getAimOrigin(cam, myChar)
+		updateESPVisuals(cam, originPos, myChar)
 	end
 end)
 
-pcall(function()
-	if hookfunction and TeleportService then
-		if type(TeleportService.Teleport) == "function" then
-			local oldTeleport
-			oldTeleport = hookfunction(TeleportService.Teleport, function(self, ...)
-				if Config.AntiKickClient and not isCallerOwnScript() then
-					logHookHit("Blocked TeleportService:Teleport")
-					return nil
-				end
-				return oldTeleport(self, ...)
-			end)
-		end
-		if type(TeleportService.TeleportToPlaceInstance) == "function" then
-			local oldTpInst
-			oldTpInst = hookfunction(TeleportService.TeleportToPlaceInstance, function(self, ...)
-				if Config.AntiKickClient and not isCallerOwnScript() then
-					logHookHit("Blocked TeleportService:TeleportToPlaceInstance")
-					return nil
-				end
-				return oldTpInst(self, ...)
-			end)
-		end
-	end
-end)
-
-pcall(function()
-	if GuiService then
-		GuiService.ErrorMessageChanged:Connect(function()
-			if not Config.AntiKickClient then return end
-			pcall(function() GuiService:ClearError() end)
-		end)
-	end
-end)
-
-pcall(function()
-	if not getnamecallmethod then
-		warn("[SilentAimGemini] Executor khong ho tro getnamecallmethod.")
+task.defer(function()
+	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+		warn("[SilentAimGemini] Executor không hỗ trợ hookmetamethod/getnamecallmethod.")
 		return
 	end
+
+	local unpackFn = table.unpack or unpack
 	local oldNamecall
-	oldNamecall = safeHookMetamethod(game, "__namecall", function(self, ...)
-		local okMethod, method = pcall(getnamecallmethod)
-		if okMethod then
-			if Config.AntiKickClient then
-				if method == "Kick" and self == LocalPlayer then
-					logHookHit("Blocked __namecall Kick")
-					return nil
-				end
-				if (method == "FireServer" or method == "InvokeServer") and isSuspiciousClientRemote(self) then
-					if not isCallerOwnScript() then
-						logHookHit("Blocked suspicious remote: " .. tostring(self.Name))
-						return nil
-					end
-				end
+	local hookedNamecall = pcall(function()
+		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if method == "Kick" and self == LocalPlayer and Config.AntiKickClient then
+				return nil
 			end
 
-			if isSilentActive() and self == Workspace and CachedTarget then
-				local aimPoint = getActiveSilentAimPoint()
-				if aimPoint and (method == "Raycast" or method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist") then
-					if not isCallerOwnScript() then
-						if method == "Raycast" then
-							local args = { ... }
-							local origin, direction = args[1], args[2]
-							if isFiniteVector3(origin) and isFiniteVector3(direction) then
-								args[2] = aimDirection(origin, direction, aimPoint)
-								logHookHit("Workspace:Raycast")
-								return oldNamecall(self, table.unpack(args))
-							end
-						else
-							local args = { ... }
-							local ray = args[1]
-							if typeof(ray) == "Ray" and isFiniteVector3(ray.Origin) and isFiniteVector3(ray.Direction) then
-								args[1] = Ray.new(ray.Origin, aimDirection(ray.Origin, ray.Direction, aimPoint))
-								logHookHit("Workspace:" .. method)
-								return oldNamecall(self, table.unpack(args))
-							end
+			if Config.Enabled and not pausedByVehicle then
+				local aimPt = ActiveAimPos
+				if isFiniteVector3(aimPt) then
+					local myChar = LocalPlayer.Character
+					local args = { ... }
+
+					if self == Workspace and (Config.FullWeaponsHook or Config.FixDameSilent) then
+						if redirectWorkspaceCall(method, args, aimPt, myChar) then
+							return oldNamecall(self, unpackFn(args))
 						end
-					end
-				end
-			end
-		end
-		return oldNamecall(self, ...)
-	end)
-end)
-
-pcall(function()
-	local Mouse = LocalPlayer:GetMouse()
-	if Mouse then
-		local oldIndex
-		oldIndex = safeHookMetamethod(Mouse, "__index", function(self, key)
-			if isSilentActive() and self == Mouse and CachedTarget then
-				local aimPoint = getActiveSilentAimPoint()
-				if aimPoint and (key == "Hit" or key == "Target" or key == "UnitRay") and (not isCallerOwnScript()) then
-					if key == "Hit" then
-						logHookHit("Mouse.Hit")
-						return CFrame.new(aimPoint)
-					elseif key == "Target" then
-						logHookHit("Mouse.Target")
-						return CachedTarget
-					elseif key == "UnitRay" then
+					elseif Config.HookRemotes and (method == "FireServer" or method == "InvokeServer") then
 						local cam = Workspace.CurrentCamera
-						if cam and isFiniteVector3(cam.CFrame.Position) then
-							local origin = cam.CFrame.Position
-							local delta = aimPoint - origin
-							if isFiniteVector3(delta) and delta.Magnitude > 1e-5 then
-								logHookHit("Mouse.UnitRay")
-								return Ray.new(origin, delta.Unit)
+						local camOrigin = getAimOrigin(cam, myChar)
+						local modifiedAny = false
+						for idx, item in ipairs(args) do
+							if type(item) == "table" and rewritePayloadTable(item, aimPt, camOrigin, myChar) then
+								modifiedAny = true
+							elseif typeof(item) == "Ray" and isFiniteVector3(item.Origin) then
+								local rayGoal = resolveEffectiveGoal(aimPt, item.Origin, myChar) or aimPt
+								local redir = computeRedirectedDirection(item.Origin, rayGoal, item.Direction.Magnitude)
+								if redir then
+									args[idx] = Ray.new(item.Origin, redir)
+									modifiedAny = true
+								end
 							end
+						end
+						if modifiedAny then
+							return oldNamecall(self, unpackFn(args))
 						end
 					end
 				end
 			end
-			return oldIndex(self, key)
+
+			return oldNamecall(self, ...)
+		end)
+	end)
+
+	if hookedNamecall and type(oldNamecall) == "function" then
+		pcall(function()
+			local mouse = LocalPlayer:GetMouse()
+			if mouse then
+				local oldIndex
+				oldIndex = hookmetamethod(mouse, "__index", function(self, key)
+					if self == mouse and Config.Enabled and not pausedByVehicle then
+						local aimPt = ActiveAimPos
+						if isFiniteVector3(aimPt) then
+							if key == "Hit" then
+								return CFrame.new(aimPt)
+							elseif key == "Target" and ActiveTargetPart and ActiveTargetPart.Parent then
+								return ActiveTargetPart
+							elseif key == "UnitRay" then
+								local cam = Workspace.CurrentCamera
+								local orig = getAimOrigin(cam, LocalPlayer.Character)
+								local delta = aimPt - orig
+								if delta.Magnitude > 0.001 then
+									return Ray.new(orig, delta.Unit)
+								end
+							end
+						end
+					end
+					return oldIndex(self, key)
+				end)
+			end
 		end)
 	end
+
+	pcall(function()
+		if GuiService then
+			GuiService.ErrorMessageChanged:Connect(function()
+				if Config.AntiKickClient then
+					pcall(function() GuiService:ClearError() end)
+				end
+			end)
+		end
+	end)
 end)
